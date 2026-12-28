@@ -1,7 +1,31 @@
 # Changelog
 
 All notable changes to **J2ME Cloud Runner** are documented in this file.
-Published releases below cover `v0.1.0` through `v0.1.0` (1 release(s)).
+Published releases below cover `v0.1.0` through `v0.1.1` (2 release(s)).
+
+## [v0.1.1] - 2026-12-28 — Implement full Multi-Protocol Proxy Support (SOCKS5 + HTTP CONNECT + SOCKS4)
+
+- **Update web client controls (openProxyModal, copyToClipboard)**
+  - JS functions: openProxyModal, copyToClipboard
+  - CSS rules: .field-label-row, .link-btn, .proxy-guide-box, .guide-tabs (+6 more)
+  - Diff stats: +185 / -3 lines across 2 file(s)
+- **Implement full Multi-Protocol Proxy Support (SOCKS5 + HTTP CONNECT + SOCKS4)**
+  - API routes: GET /api/proxies, POST /api/proxies, DELETE /api/proxies/:id, POST /api/proxies/check-all, POST /api/proxies/:id/check
+  - Java bridge symbols: getPasswordAuthentication, ProxyConfig, isEnabled, getType, describe (+10 more)
+  - JS functions: populateProxySelect, openProxyModal, renderProxyList, ProxyManager, splitHostPort (+1 more)
+  - UI elements: #btnOpenProxyModal, #proxyCountLabel, #selectSessionProxy, #sessProxyId, #proxyModal (+6 more)
+  - CSS rules: .modal-wide, .proxy-form, .proxy-form-row, .proxy-form-btns (+11 more)
+  - Diff stats: +1488 / -15 lines across 11 file(s)
+- **Update Java bridge Graphics, drawImage handling**
+  - Java bridge symbols: Graphics, drawImage, drawRegion, syncSize
+  - Diff stats: +103 / -5 lines across 4 file(s)
+- **Update API endpoints (POST /api/sessions/stop-all)**
+  - API routes: POST /api/sessions/stop-all, POST /api/sessions/start-all
+  - Java bridge symbols: encodeRgb, writeChunk, writeIntBE, writeIntBEStream, markDirty (+1 more)
+  - JS functions: formatSessionRam, updateHealthHeader, stopAllSessionsAction, startAllSessionsAction, scheduleLatestFrameRender (+1 more)
+  - UI elements: #activeSessionsPanel, #activeCountLabel, #btnStopAllSidebar, #activeSessionList, #btnStart (+13 more)
+  - CSS rules: .btn-xs, .active-row, .active-row-info, .active-row-name (+5 more)
+  - Diff stats: +967 / -138 lines across 12 file(s)
 
 ## [v0.1.0] - 2026-12-28 — Initial Headless J2ME Cloud Runner Prototype
 

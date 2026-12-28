@@ -121,6 +121,9 @@
     localJarPath: document.getElementById('localJarPath'),
     jarModalError: document.getElementById('jarModalError'),
     proxyModal: document.getElementById('proxyModal'),
+    btnOpenProxyGuideFromSession: document.getElementById('btnOpenProxyGuideFromSession'),
+    btnToggleProxyGuide: document.getElementById('btnToggleProxyGuide'),
+    proxyGuideBox: document.getElementById('proxyGuideBox'),
     addProxyForm: document.getElementById('addProxyForm'),
     proxyDefaultType: document.getElementById('proxyDefaultType'),
     proxyBulkInput: document.getElementById('proxyBulkInput'),
@@ -240,6 +243,9 @@
     renderStage();
     if (!els.proxyModal.classList.contains('hidden')) {
       renderProxyList();
+    }
+    if (!els.sessionModal.classList.contains('hidden')) {
+      populateProxySelect(els.sessProxyId, els.sessProxyId.value);
     }
     if (state.view === 'grid') {
       renderGrid();
@@ -1095,8 +1101,11 @@
     els.jarModal.classList.remove('hidden');
   }
 
-  function openProxyModal() {
+  function openProxyModal(showGuide = false) {
     els.proxyModalError.classList.add('hidden');
+    const shouldShow = showGuide === true;
+    els.proxyGuideBox.classList.toggle('hidden', !shouldShow);
+    els.btnToggleProxyGuide.classList.toggle('active', shouldShow);
     renderProxyList();
     els.proxyModal.classList.remove('hidden');
   }
@@ -1184,7 +1193,66 @@
   els.btnOpenJarModal.addEventListener('click', openJarModal);
   els.btnNewJarMini.addEventListener('click', openJarModal);
   els.btnEmptyUploadJar.addEventListener('click', openJarModal);
-  els.btnOpenProxyModal.addEventListener('click', openProxyModal);
+  els.btnOpenProxyModal.addEventListener('click', () => openProxyModal(false));
+  els.btnOpenProxyGuideFromSession.addEventListener('click', () => openProxyModal(true));
+
+  els.btnToggleProxyGuide.addEventListener('click', () => {
+    const isHidden = els.proxyGuideBox.classList.toggle('hidden');
+    els.btnToggleProxyGuide.classList.toggle('active', !isHidden);
+  });
+
+  async function copyToClipboard(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    if (!ok) {
+      throw new Error('Trình duyệt chặn tự động copy');
+    }
+  }
+
+  els.proxyGuideBox.querySelectorAll('.guide-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const target = tab.dataset.guideTab;
+      els.proxyGuideBox.querySelectorAll('.guide-tab').forEach((t) => {
+        t.classList.toggle('active', t === tab);
+      });
+      els.proxyGuideBox.querySelectorAll('.guide-pane').forEach((pane) => {
+        pane.classList.toggle('hidden', pane.dataset.guidePane !== target);
+      });
+    });
+  });
+
+  els.proxyGuideBox.querySelectorAll('[data-copy]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        await copyToClipboard(btn.dataset.copy);
+        toast('Đã sao chép vào clipboard', 'success');
+      } catch (err) {
+        toast(err.message || 'Không sao chép được', 'error');
+      }
+    });
+  });
+
+  els.proxyGuideBox.querySelectorAll('[data-fill-proxy]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tpl = btn.dataset.fillProxy;
+      const cur = els.proxyBulkInput.value.trim();
+      els.proxyBulkInput.value = cur ? `${cur}\n${tpl}` : tpl;
+      els.proxyBulkInput.focus();
+      els.proxyBulkInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      toast('Đã điền mẫu — hãy thay user:pass và IP của bạn', 'info');
+    });
+  });
 
   els.addProxyForm.addEventListener('submit', async (e) => {
     e.preventDefault();
