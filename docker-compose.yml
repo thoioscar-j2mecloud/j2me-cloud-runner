@@ -1,0 +1,14 @@
+services:
+  j2me-web-runner:
+    build: .
+    container_name: j2me-web-runner
+    restart: unless-stopped
+    ports:
+      - "3080:3080"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=3080
+      # Đặt mật khẩu nếu mở public ra internet (để trống nếu chỉ dùng nội bộ)
+      - WEB_PASSWORD=${WEB_PASSWORD:-}
+    volumes:
+      - ./data:/app/data

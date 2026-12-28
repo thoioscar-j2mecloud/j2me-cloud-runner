@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>J2ME Cloud Runner — Treo Game Web 24/7</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Auth Overlay -->
+  <div id="authOverlay" class="overlay hidden">
+    <div class="modal-card auth-card">
+      <h2>🔒 Đăng nhập J2ME Cloud Runner</h2>
+      <p class="muted">Máy chủ đang bật bảo vệ bằng mật khẩu (<code>WEB_PASSWORD</code>).</p>
+      <form id="authForm">
+        <label class="field">
+          <span>Mật khẩu</span>
+          <input type="password" id="authPassword" placeholder="Nhập mật khẩu..." required autocomplete="current-password" />
+        </label>
+        <div id="authError" class="error-text hidden"></div>
+        <button type="submit" class="btn btn-primary full-width">Đăng nhập</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Top Header -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">J2</div>
+      <div>
+        <div class="brand-title">J2ME Cloud Runner</div>
+        <div class="brand-sub" id="serverStatsText">Treo game JAR 24/7 trên Web</div>
+      </div>
+    </div>
+
+    <div class="topbar-center">
+      <span class="pill" id="afkCounterPill">0 / 0 acc đang treo</span>
+      <span class="pill pill-muted hide-sm" id="lanUrlPill" title="URL truy cập trong mạng LAN">http://localhost:3080</span>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="view-switch">
+        <button id="btnViewFocus" class="btn btn-sm active" data-view="focus">Điều khiển</button>
+        <button id="btnViewGrid" class="btn btn-sm" data-view="grid">Lưới nhiều acc</button>
+      </div>
+      <button id="btnOpenJarModal" class="btn btn-sm btn-secondary">+ Upload .JAR</button>
+      <button id="btnOpenSessionModal" class="btn btn-sm btn-primary">+ Tạo phiên treo</button>
+      <button id="btnLogout" class="btn btn-sm btn-ghost hidden">Thoát</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <section class="panel">
+        <div class="panel-header">
+          <h3>Phiên treo (Acc)</h3>
+          <button id="btnNewSessionMini" class="icon-btn" title="Tạo phiên mới">+</button>
+        </div>
+        <div id="sessionList" class="item-list"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h3>Kho file .JAR</h3>
+          <button id="btnNewJarMini" class="icon-btn" title="Upload hoặc Import JAR">+</button>
+        </div>
+        <div id="sidebarDropZone" class="drop-zone">
+          Kéo thả file <code>.jar</code> vào đây để tải lên
+        </div>
+        <div id="jarList" class="item-list"></div>
+      </section>
+    </aside>
+
+    <!-- Main Stage -->
+    <main class="main-stage">
+      <!-- Focus View -->
+      <section id="focusView" class="focus-view">
+        <div id="noSessionPlaceholder" class="empty-state">
+          <div class="empty-icon">📱</div>
+          <h2>Chưa chọn phiên treo nào</h2>
+          <p class="muted">Upload/Import file <code>.jar</code> (ví dụ <code>game.jar</code>) rồi bấm <strong>+ Tạo phiên treo</strong> để chạy game trực tiếp trên web.</p>
+          <div class="empty-actions">
+            <button id="btnEmptyUploadJar" class="btn btn-secondary">+ Upload / Import .JAR</button>
+            <button id="btnEmptyCreateSession" class="btn btn-primary">+ Tạo phiên treo ngay</button>
+          </div>
+        </div>
+
+        <div id="activeSessionStage" class="session-stage hidden">
+          <!-- Toolbar -->
+          <div class="stage-toolbar">
+            <div class="stage-title-wrap">
+              <span id="stageStatusBadge" class="badge badge-stopped">Đã dừng</span>
+              <h2 id="stageSessionName">Account 1</h2>
+              <span id="stageMetaBadge" class="muted small"></span>
+            </div>
+
+            <div class="toolbar-controls">
+              <button id="btnStart" class="btn btn-sm btn-success">▶ Chạy</button>
+              <button id="btnStop" class="btn btn-sm btn-danger hidden">■ Dừng</button>
+              <button id="btnRestart" class="btn btn-sm btn-secondary">↻ Khởi động lại</button>
+              <button id="btnPause" class="btn btn-sm btn-secondary">⏸ Tạm dừng</button>
+
+              <select id="selectResolution" class="select-sm" title="Độ phân giải màn hình">
+                <option value="240x320">240×320</option>
+                <option value="320x240">320×240</option>
+                <option value="240x400">240×400</option>
+                <option value="360x640">360×640</option>
+              </select>
+
+              <select id="selectFpsProfile" class="select-sm" title="FPS khi xem / khi treo ngầm">
+                <option value="20/6">FPS 20 / Ngầm 6</option>
+                <option value="30/6">FPS 30 / Ngầm 6</option>
+                <option value="15/3">FPS 15 / Ngầm 3</option>
+                <option value="60/10">FPS 60 / Ngầm 10</option>
+              </select>
+
+              <select id="selectZoom" class="select-sm" title="Thu phóng màn hình">
+                <option value="auto">Zoom Auto</option>
+                <option value="1">1x</option>
+                <option value="1.5">1.5x</option>
+                <option value="2">2x</option>
+              </select>
+
+              <label class="toggle-chip" title="Tự khởi động lại nếu game bị crash">
+                <input type="checkbox" id="chkAutoRestart" />
+                <span>Auto-Restart</span>
+              </label>
+
+              <button id="btnToggleQwerty" class="btn btn-sm btn-ghost" title="Bật/Tắt gõ phím chữ trực tiếp vào game Canvas">⌨ QWERTY: Tắt</button>
+              <button id="btnToggleKeypad" class="btn btn-sm btn-ghost active">🎮 Phím ảo</button>
+              <button id="btnToggleLogs" class="btn btn-sm btn-ghost">📜 Logs</button>
+              <button id="btnScreenshot" class="btn btn-sm btn-ghost" title="Tải ảnh chụp màn hình">📷</button>
+              <button id="btnResetRms" class="btn btn-sm btn-ghost" title="Xóa dữ liệu đăng nhập / RMS của phiên này">🧹 Reset RMS</button>
+              <button id="btnDeleteSession" class="btn btn-sm btn-ghost danger-text" title="Xóa phiên này">🗑</button>
+            </div>
+          </div>
+
+          <!-- Vietnamese Text Input Bar -->
+          <div class="text-input-bar" id="textInputBar">
+            <div class="text-bar-status">
+              <span class="pill pill-accent hidden" id="lcduiPromptBadge">Đang mở ô nhập chữ</span>
+              <span class="muted small" id="lcduiPromptHint">Nhập / dán tiếng Việt, tài khoản, mật khẩu hoặc lệnh chat rồi gửi vào game:</span>
+            </div>
+            <div class="text-bar-controls">
+              <input type="text" id="textInputField" placeholder="Nhập tài khoản, mật khẩu hoặc chat tiếng Việt..." />
+              <select id="selectTextMode" class="select-sm" title="Chế độ gửi chữ">
+                <option value="auto">Tự động (LCDUI / Phím)</option>
+                <option value="keys">Gõ phím Canvas</option>
+              </select>
+              <button id="btnSendText" class="btn btn-sm btn-secondary">Gửi chữ</button>
+              <button id="btnSendTextSubmit" class="btn btn-sm btn-primary">Gửi + OK</button>
+            </div>
+          </div>
+
+          <!-- Game Canvas + Virtual Keypad -->
+          <div class="player-area">
+            <div class="canvas-wrapper" id="canvasWrapper" tabindex="0" title="Click vào màn hình để dùng bàn phím máy tính điều khiển">
+              <canvas id="gameCanvas" width="240" height="320"></canvas>
+              <div id="canvasOverlayMsg" class="canvas-overlay hidden">Chưa chạy phiên</div>
+            </div>
+
+            <!-- Virtual J2ME Keypad -->
+            <div class="keypad-panel" id="keypadPanel">
+              <div class="keypad-row softkeys-row">
+                <button class="kp-btn kp-soft" data-key="-6">Soft Trái (F1)</button>
+                <button class="kp-btn kp-clr" data-key="-8">Xóa / Back</button>
+                <button class="kp-btn kp-soft" data-key="-7">Soft Phải (F2)</button>
+              </div>
+
+              <div class="dpad-grid">
+                <div></div>
+                <button class="kp-btn kp-dir" data-key="-1">▲</button>
+                <div></div>
+                <button class="kp-btn kp-dir" data-key="-3">◀</button>
+                <button class="kp-btn kp-ok" data-key="-5">OK</button>
+                <button class="kp-btn kp-dir" data-key="-4">▶</button>
+                <div></div>
+                <button class="kp-btn kp-dir" data-key="-2">▼</button>
+                <div></div>
+              </div>
+
+              <div class="numpad-grid">
+                <button class="kp-btn" data-key="49">1</button>
+                <button class="kp-btn" data-key="50">2</button>
+                <button class="kp-btn" data-key="51">3</button>
+                <button class="kp-btn" data-key="52">4</button>
+                <button class="kp-btn" data-key="53">5</button>
+                <button class="kp-btn" data-key="54">6</button>
+                <button class="kp-btn" data-key="55">7</button>
+                <button class="kp-btn" data-key="56">8</button>
+                <button class="kp-btn" data-key="57">9</button>
+                <button class="kp-btn" data-key="42">*</button>
+                <button class="kp-btn" data-key="48">0</button>
+                <button class="kp-btn" data-key="35">#</button>
+              </div>
+
+              <div class="keyboard-legend muted small">
+                Phím tắt: Mũi tên = Di chuyển · Enter/Space = OK · Q/F1 = Soft Trái · E/F2 = Soft Phải · 0-9 * # = Bàn phím số
+              </div>
+            </div>
+          </div>
+
+          <!-- Console Logs Drawer -->
+          <div id="logsDrawer" class="logs-drawer hidden">
+            <div class="logs-header">
+              <span>Console Logs (JVM / Network)</span>
+              <button id="btnClearLogsView" class="btn btn-sm btn-ghost">Thu gọn</button>
+            </div>
+            <pre id="logsContent" class="logs-content"></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- Multi-Session Grid View -->
+      <section id="gridView" class="grid-view hidden">
+        <div class="grid-header">
+          <div>
+            <h2>Lưới nhiều tài khoản đang treo</h2>
+            <p class="muted small">Ảnh xem trước tự động làm mới mỗi 5–10 giây mà không tốn CPU dựng frame liên tục.</p>
+          </div>
+          <button id="btnGridRefresh" class="btn btn-sm btn-secondary">↻ Làm mới lưới</button>
+        </div>
+        <div id="sessionGrid" class="session-grid"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Create Session Modal -->
+  <div id="sessionModal" class="overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Tạo phiên treo mới</h3>
+        <button class="icon-btn" data-close="sessionModal">✕</button>
+      </div>
+      <form id="createSessionForm">
+        <label class="field">
+          <span>Tên phiên / Tên nhân vật</span>
+          <input type="text" id="sessName" placeholder="VD: Avatar Acc 1" required />
+        </label>
+        <label class="field">
+          <span>Chọn file game (.JAR)</span>
+          <select id="sessJarId" required></select>
+        </label>
+        <div class="grid-2">
+          <label class="field">
+            <span>Độ phân giải</span>
+            <select id="sessResPreset">
+              <option value="240x320">240 × 320 (Chuẩn J2ME)</option>
+              <option value="320x240">320 × 240 (Ngang)</option>
+              <option value="240x400">240 × 400</option>
+              <option value="360x640">360 × 640 (Cảm ứng)</option>
+              <option value="custom">Tùy chỉnh...</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>RAM tối đa (MB)</span>
+            <input type="number" id="sessMaxMem" value="192" min="64" max="1024" />
+          </label>
+        </div>
+        <div id="customResRow" class="grid-2 hidden">
+          <label class="field">
+            <span>Rộng (px)</span>
+            <input type="number" id="sessWidth" value="240" min="96" max="1080" />
+          </label>
+          <label class="field">
+            <span>Cao (px)</span>
+            <input type="number" id="sessHeight" value="320" min="96" max="1920" />
+          </label>
+        </div>
+        <div class="grid-2">
+          <label class="field">
+            <span>FPS khi đang xem</span>
+            <input type="number" id="sessActiveFps" value="20" min="1" max="60" />
+          </label>
+          <label class="field">
+            <span>FPS khi treo ngầm (AFK)</span>
+            <input type="number" id="sessIdleFps" value="6" min="1" max="60" />
+          </label>
+        </div>
+        <label class="checkbox-field">
+          <input type="checkbox" id="sessAutoRestart" checked />
+          <span>Tự khởi động lại nếu game thoát bất ngờ</span>
+        </label>
+        <label class="checkbox-field">
+          <input type="checkbox" id="sessStartImmediately" checked />
+          <span>Chạy phiên ngay sau khi tạo</span>
+        </label>
+        <div id="sessionModalError" class="error-text hidden"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close="sessionModal">Hủy</button>
+          <button type="submit" class="btn btn-primary">Tạo phiên</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Upload / Import JAR Modal -->
+  <div id="jarModal" class="overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Thêm file game .JAR</h3>
+        <button class="icon-btn" data-close="jarModal">✕</button>
+      </div>
+
+      <div class="jar-modal-section">
+        <h4>Cách 1: Tải file từ máy / điện thoại lên Web</h4>
+        <div id="modalDropZone" class="drop-zone large">
+          <p>Kéo thả file <code>.jar</code> vào đây hoặc bấm chọn file</p>
+          <input type="file" id="jarFileInput" accept=".jar" class="hidden" />
+          <button type="button" id="btnPickJarFile" class="btn btn-secondary btn-sm">Chọn file .JAR</button>
+        </div>
+      </div>
+
+      <div class="divider"><span>HOẶC</span></div>
+
+      <form id="importLocalJarForm" class="jar-modal-section">
+        <h4>Cách 2: Import từ đường dẫn trên máy chủ</h4>
+        <label class="field">
+          <span>Đường dẫn file .jar trên server</span>
+          <input type="text" id="localJarPath" placeholder="VD: /opt/jars/game.jar" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close="jarModal">Đóng</button>
+          <button type="submit" class="btn btn-primary">Import JAR</button>
+        </div>
+      </form>
+      <div id="jarModalError" class="error-text hidden"></div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+  <script src="app.js"></script>
+</body>
+</html>

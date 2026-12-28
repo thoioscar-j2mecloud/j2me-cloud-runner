@@ -1,0 +1,17 @@
+{
+  "name": "j2me-web-runner",
+  "version": "1.0.0",
+  "description": "Server-side headless J2ME Web Runner for 24/7 AFK gaming (Avatar, J2ME MIDlets)",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "setup:win": "powershell -ExecutionPolicy Bypass -File scripts/setup.ps1",
+    "setup": "bash scripts/setup.sh"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.16",
+    "express": "^4.21.2",
+    "multer": "^1.4.5-lts.2",
+    "ws": "^8.18.0"
+  }
+}

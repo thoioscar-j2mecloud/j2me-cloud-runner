@@ -1,0 +1,1019 @@
+(() => {
+  const state = {
+    jars: [],
+    sessions: [],
+    selectedSessionId: localStorage.getItem('j2me_selected_session') || null,
+    view: 'focus',
+    ws: null,
+    wsSessionId: null,
+    qwertyMode: false,
+    showKeypad: true,
+    showLogs: false,
+    zoom: 'auto',
+    logs: [],
+    nativeWidth: 240,
+    nativeHeight: 320,
+    displayInfo: null,
+    pointerDown: false,
+    authRequired: false,
+  };
+
+  const els = {
+    authOverlay: document.getElementById('authOverlay'),
+    authForm: document.getElementById('authForm'),
+    authPassword: document.getElementById('authPassword'),
+    authError: document.getElementById('authError'),
+    btnLogout: document.getElementById('btnLogout'),
+    serverStatsText: document.getElementById('serverStatsText'),
+    afkCounterPill: document.getElementById('afkCounterPill'),
+    lanUrlPill: document.getElementById('lanUrlPill'),
+    btnViewFocus: document.getElementById('btnViewFocus'),
+    btnViewGrid: document.getElementById('btnViewGrid'),
+    btnOpenJarModal: document.getElementById('btnOpenJarModal'),
+    btnOpenSessionModal: document.getElementById('btnOpenSessionModal'),
+    btnNewSessionMini: document.getElementById('btnNewSessionMini'),
+    btnNewJarMini: document.getElementById('btnNewJarMini'),
+    btnEmptyUploadJar: document.getElementById('btnEmptyUploadJar'),
+    btnEmptyCreateSession: document.getElementById('btnEmptyCreateSession'),
+    sessionList: document.getElementById('sessionList'),
+    jarList: document.getElementById('jarList'),
+    sidebarDropZone: document.getElementById('sidebarDropZone'),
+    focusView: document.getElementById('focusView'),
+    gridView: document.getElementById('gridView'),
+    sessionGrid: document.getElementById('sessionGrid'),
+    btnGridRefresh: document.getElementById('btnGridRefresh'),
+    noSessionPlaceholder: document.getElementById('noSessionPlaceholder'),
+    activeSessionStage: document.getElementById('activeSessionStage'),
+    stageStatusBadge: document.getElementById('stageStatusBadge'),
+    stageSessionName: document.getElementById('stageSessionName'),
+    stageMetaBadge: document.getElementById('stageMetaBadge'),
+    btnStart: document.getElementById('btnStart'),
+    btnStop: document.getElementById('btnStop'),
+    btnRestart: document.getElementById('btnRestart'),
+    btnPause: document.getElementById('btnPause'),
+    selectResolution: document.getElementById('selectResolution'),
+    selectFpsProfile: document.getElementById('selectFpsProfile'),
+    selectZoom: document.getElementById('selectZoom'),
+    chkAutoRestart: document.getElementById('chkAutoRestart'),
+    btnToggleQwerty: document.getElementById('btnToggleQwerty'),
+    btnToggleKeypad: document.getElementById('btnToggleKeypad'),
+    btnToggleLogs: document.getElementById('btnToggleLogs'),
+    btnScreenshot: document.getElementById('btnScreenshot'),
+    btnResetRms: document.getElementById('btnResetRms'),
+    btnDeleteSession: document.getElementById('btnDeleteSession'),
+    textInputBar: document.getElementById('textInputBar'),
+    lcduiPromptBadge: document.getElementById('lcduiPromptBadge'),
+    lcduiPromptHint: document.getElementById('lcduiPromptHint'),
+    textInputField: document.getElementById('textInputField'),
+    selectTextMode: document.getElementById('selectTextMode'),
+    btnSendText: document.getElementById('btnSendText'),
+    btnSendTextSubmit: document.getElementById('btnSendTextSubmit'),
+    canvasWrapper: document.getElementById('canvasWrapper'),
+    gameCanvas: document.getElementById('gameCanvas'),
+    canvasOverlayMsg: document.getElementById('canvasOverlayMsg'),
+    keypadPanel: document.getElementById('keypadPanel'),
+    logsDrawer: document.getElementById('logsDrawer'),
+    logsContent: document.getElementById('logsContent'),
+    btnClearLogsView: document.getElementById('btnClearLogsView'),
+    sessionModal: document.getElementById('sessionModal'),
+    createSessionForm: document.getElementById('createSessionForm'),
+    sessName: document.getElementById('sessName'),
+    sessJarId: document.getElementById('sessJarId'),
+    sessResPreset: document.getElementById('sessResPreset'),
+    customResRow: document.getElementById('customResRow'),
+    sessWidth: document.getElementById('sessWidth'),
+    sessHeight: document.getElementById('sessHeight'),
+    sessMaxMem: document.getElementById('sessMaxMem'),
+    sessActiveFps: document.getElementById('sessActiveFps'),
+    sessIdleFps: document.getElementById('sessIdleFps'),
+    sessAutoRestart: document.getElementById('sessAutoRestart'),
+    sessStartImmediately: document.getElementById('sessStartImmediately'),
+    sessionModalError: document.getElementById('sessionModalError'),
+    jarModal: document.getElementById('jarModal'),
+    modalDropZone: document.getElementById('modalDropZone'),
+    jarFileInput: document.getElementById('jarFileInput'),
+    btnPickJarFile: document.getElementById('btnPickJarFile'),
+    importLocalJarForm: document.getElementById('importLocalJarForm'),
+    localJarPath: document.getElementById('localJarPath'),
+    jarModalError: document.getElementById('jarModalError'),
+    toastContainer: document.getElementById('toastContainer'),
+  };
+
+  const ctx = els.gameCanvas.getContext('2d');
+
+  function toast(msg, type = 'info') {
+    const div = document.createElement('div');
+    div.className = `toast ${type}`;
+    div.textContent = msg;
+    els.toastContainer.appendChild(div);
+    setTimeout(() => div.remove(), 3600);
+  }
+
+  async function api(url, opts = {}) {
+    const res = await fetch(url, {
+      ...opts,
+      headers: {
+        ...(opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
+        ...(opts.headers || {}),
+      },
+    });
+    if (res.status === 401) {
+      els.authOverlay.classList.remove('hidden');
+      throw new Error('Cần đăng nhập');
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    return data;
+  }
+
+  function formatUptime(ms) {
+    if (!ms || ms < 1000) return '0s';
+    const sec = Math.floor(ms / 1000);
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${s}s`;
+    return `${s}s`;
+  }
+
+  function formatBytes(bytes) {
+    if (!bytes) return '0 B';
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function statusLabel(status) {
+    if (status === 'running') return 'Đang treo';
+    if (status === 'starting') return 'Đang khởi động';
+    return 'Đã dừng';
+  }
+
+  function statusBadgeClass(status) {
+    if (status === 'running') return 'badge badge-running';
+    if (status === 'starting') return 'badge badge-starting';
+    return 'badge badge-stopped';
+  }
+
+  async function init() {
+    try {
+      const auth = await api('/api/auth/status');
+      state.authRequired = auth.authRequired;
+      if (auth.authRequired) {
+        els.btnLogout.classList.remove('hidden');
+      }
+      if (auth.authRequired && !auth.authenticated) {
+        els.authOverlay.classList.remove('hidden');
+        return;
+      }
+      await loadAllData();
+      startPolling();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  async function loadAllData() {
+    const [health, jarsData, sessData] = await Promise.all([
+      api('/api/health'),
+      api('/api/jars'),
+      api('/api/sessions'),
+    ]);
+    state.jars = jarsData.jars || [];
+    state.sessions = sessData.sessions || [];
+
+    if (health.lanUrls && health.lanUrls.length > 0) {
+      els.lanUrlPill.textContent = health.lanUrls[0];
+    }
+    els.serverStatsText.textContent = `RAM trống ${health.memory.freeMb} MB / ${health.memory.totalMb} MB`;
+
+    if (state.selectedSessionId && !state.sessions.some((s) => s.id === state.selectedSessionId)) {
+      state.selectedSessionId = null;
+    }
+    if (!state.selectedSessionId && state.sessions.length > 0) {
+      state.selectedSessionId = state.sessions[0].id;
+    }
+
+    renderSidebar();
+    renderStage();
+    if (state.view === 'grid') {
+      renderGrid();
+    }
+  }
+
+  function startPolling() {
+    setInterval(async () => {
+      try {
+        const [health, sessData] = await Promise.all([
+          api('/api/health'),
+          api('/api/sessions'),
+        ]);
+        state.sessions = sessData.sessions || [];
+        els.serverStatsText.textContent = `RAM trống ${health.memory.freeMb} MB / ${health.memory.totalMb} MB`;
+        renderSidebar();
+        updateStageHeader();
+        if (state.view === 'grid') {
+          renderGrid();
+        }
+      } catch (_) {}
+    }, 5000);
+  }
+
+  function renderSidebar() {
+    const runningCount = state.sessions.filter((s) => s.status === 'running' || s.status === 'starting').length;
+    els.afkCounterPill.textContent = `${runningCount} / ${state.sessions.length} acc đang treo`;
+
+    els.sessionList.innerHTML = '';
+    if (state.sessions.length === 0) {
+      els.sessionList.innerHTML = '<div class="muted small">Chưa có phiên nào. Bấm + để tạo.</div>';
+    } else {
+      for (const s of state.sessions) {
+        const card = document.createElement('div');
+        card.className = `list-card ${s.id === state.selectedSessionId ? 'active' : ''}`;
+        card.innerHTML = `
+          <div class="card-top">
+            <div class="card-title-row">
+              ${s.jarIcon
+                ? `<img class="jar-icon" src="${s.jarIcon}" alt="">`
+                : `<div class="jar-icon-placeholder">J</div>`}
+              <span class="card-name">${escapeHtml(s.name)}</span>
+            </div>
+            <span class="${statusBadgeClass(s.status)}">${statusLabel(s.status)}</span>
+          </div>
+          <div class="card-meta">
+            <span>${escapeHtml(s.jarName)}</span>
+            <span>${s.status === 'running' ? formatUptime(s.uptimeMs) : `${s.width}×${s.height}`}</span>
+          </div>
+          <div class="card-actions">
+            ${s.status === 'stopped'
+              ? `<button class="btn btn-sm btn-success full-width" data-action="start" data-id="${s.id}">▶ Treo ngay</button>`
+              : `<button class="btn btn-sm btn-danger full-width" data-action="stop" data-id="${s.id}">■ Dừng</button>`}
+          </div>
+        `;
+        card.addEventListener('click', (e) => {
+          const actBtn = e.target.closest('[data-action]');
+          if (actBtn) {
+            e.stopPropagation();
+            handleQuickSessionAction(actBtn.dataset.action, actBtn.dataset.id);
+            return;
+          }
+          selectSession(s.id);
+          setView('focus');
+        });
+        els.sessionList.appendChild(card);
+      }
+    }
+
+    els.jarList.innerHTML = '';
+    if (state.jars.length === 0) {
+      els.jarList.innerHTML = '<div class="muted small">Chưa có file .jar nào.</div>';
+    } else {
+      for (const j of state.jars) {
+        const card = document.createElement('div');
+        card.className = 'list-card';
+        card.innerHTML = `
+          <div class="card-top">
+            <div class="card-title-row">
+              ${j.iconDataUrl
+                ? `<img class="jar-icon" src="${j.iconDataUrl}" alt="">`
+                : `<div class="jar-icon-placeholder">J</div>`}
+              <span class="card-name" title="${escapeHtml(j.originalName)}">${escapeHtml(j.midletName)}</span>
+            </div>
+            <span class="muted small">v${escapeHtml(j.midletVersion)}</span>
+          </div>
+          <div class="card-meta">
+            <span>${escapeHtml(j.originalName)}</span>
+            <span>${formatBytes(j.size)}</span>
+          </div>
+          <div class="card-actions">
+            <button class="btn btn-sm btn-primary" style="flex:1" data-jar-create="${j.id}">+ Treo file này</button>
+            <button class="btn btn-sm btn-ghost danger-text" data-jar-delete="${j.id}" title="Xóa file">🗑</button>
+          </div>
+        `;
+        card.querySelector('[data-jar-create]').addEventListener('click', () => openSessionModal(j.id));
+        card.querySelector('[data-jar-delete]').addEventListener('click', () => deleteJar(j.id));
+        els.jarList.appendChild(card);
+      }
+    }
+  }
+
+  async function handleQuickSessionAction(action, id) {
+    try {
+      if (action === 'start') {
+        await api(`/api/sessions/${id}/start`, { method: 'POST' });
+        toast('Đang khởi động phiên treo...', 'success');
+      } else if (action === 'stop') {
+        await api(`/api/sessions/${id}/stop`, { method: 'POST' });
+        toast('Đã dừng phiên treo');
+      }
+      await loadAllData();
+      if (id === state.selectedSessionId) {
+        connectWebSocket(id);
+      }
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  function selectSession(id) {
+    state.selectedSessionId = id;
+    if (id) {
+      localStorage.setItem('j2me_selected_session', id);
+    } else {
+      localStorage.removeItem('j2me_selected_session');
+    }
+    renderSidebar();
+    renderStage();
+  }
+
+  function getSelectedSession() {
+    return state.sessions.find((s) => s.id === state.selectedSessionId) || null;
+  }
+
+  function renderStage() {
+    const s = getSelectedSession();
+    if (!s) {
+      els.noSessionPlaceholder.classList.remove('hidden');
+      els.activeSessionStage.classList.add('hidden');
+      disconnectWebSocket();
+      return;
+    }
+
+    els.noSessionPlaceholder.classList.add('hidden');
+    els.activeSessionStage.classList.remove('hidden');
+    state.logs = [];
+    els.logsContent.textContent = '';
+
+    updateStageHeader();
+    applyCanvasDimensions(s.width, s.height);
+    connectWebSocket(s.id);
+  }
+
+  function updateStageHeader() {
+    const s = getSelectedSession();
+    if (!s) return;
+
+    els.stageSessionName.textContent = s.name;
+    els.stageStatusBadge.className = statusBadgeClass(s.status);
+    els.stageStatusBadge.textContent = statusLabel(s.status);
+
+    const fpsShown = state.displayInfo && state.displayInfo.fps ? `${state.displayInfo.fps} FPS` : `${s.activeFps}/${s.idleFps} FPS`;
+    const uptimeText = s.status === 'running' ? ` · Treo ${formatUptime(s.uptimeMs)}` : '';
+    els.stageMetaBadge.textContent = `${s.jarName} · ${s.width}×${s.height} · ${fpsShown}${uptimeText}`;
+
+    const isStopped = s.status === 'stopped';
+    els.btnStart.classList.toggle('hidden', !isStopped);
+    els.btnStop.classList.toggle('hidden', isStopped);
+
+    const resKey = `${s.width}x${s.height}`;
+    if (Array.from(els.selectResolution.options).some((o) => o.value === resKey)) {
+      els.selectResolution.value = resKey;
+    }
+    const fpsKey = `${s.activeFps}/${s.idleFps}`;
+    if (Array.from(els.selectFpsProfile.options).some((o) => o.value === fpsKey)) {
+      els.selectFpsProfile.value = fpsKey;
+    }
+    els.chkAutoRestart.checked = Boolean(s.autoRestart);
+
+    if (isStopped) {
+      els.canvasOverlayMsg.textContent = 'Phiên đang dừng — Bấm "▶ Chạy" để khởi động';
+      els.canvasOverlayMsg.classList.remove('hidden');
+    } else if (s.status === 'starting') {
+      els.canvasOverlayMsg.textContent = 'Đang khởi động máy ảo J2ME...';
+      els.canvasOverlayMsg.classList.remove('hidden');
+    } else {
+      els.canvasOverlayMsg.classList.add('hidden');
+    }
+
+    const paused = Boolean(state.displayInfo && state.displayInfo.paused);
+    els.btnPause.textContent = paused ? '▶ Tiếp tục' : '⏸ Tạm dừng';
+  }
+
+  function applyCanvasDimensions(w, h) {
+    state.nativeWidth = w;
+    state.nativeHeight = h;
+    if (els.gameCanvas.width !== w) els.gameCanvas.width = w;
+    if (els.gameCanvas.height !== h) els.gameCanvas.height = h;
+
+    let scale = 1.5;
+    if (state.zoom === 'auto') {
+      const availW = Math.max(240, window.innerWidth - (window.innerWidth > 900 ? 640 : 48));
+      const availH = Math.max(280, window.innerHeight - 300);
+      scale = Math.min(2.2, Math.max(1, Math.min(availW / w, availH / h)));
+    } else {
+      scale = Number(state.zoom) || 1.5;
+    }
+    els.gameCanvas.style.width = `${Math.round(w * scale)}px`;
+    els.gameCanvas.style.height = `${Math.round(h * scale)}px`;
+  }
+
+  function disconnectWebSocket() {
+    if (state.ws) {
+      try { state.ws.close(); } catch (_) {}
+      state.ws = null;
+      state.wsSessionId = null;
+    }
+  }
+
+  function connectWebSocket(sessionId) {
+    if (state.ws && state.wsSessionId === sessionId && state.ws.readyState <= 1) {
+      return;
+    }
+    disconnectWebSocket();
+
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${location.host}/ws/session/${encodeURIComponent(sessionId)}`);
+    ws.binaryType = 'arraybuffer';
+    state.ws = ws;
+    state.wsSessionId = sessionId;
+
+    ws.onmessage = async (event) => {
+      if (state.ws !== ws) return;
+
+      if (event.data instanceof ArrayBuffer) {
+        els.canvasOverlayMsg.classList.add('hidden');
+        const blob = new Blob([event.data], { type: 'image/png' });
+        try {
+          if (typeof createImageBitmap === 'function') {
+            const bmp = await createImageBitmap(blob);
+            if (bmp.width !== state.nativeWidth || bmp.height !== state.nativeHeight) {
+              applyCanvasDimensions(bmp.width, bmp.height);
+            }
+            ctx.drawImage(bmp, 0, 0);
+            bmp.close();
+          } else {
+            const url = URL.createObjectURL(blob);
+            const img = new Image();
+            img.onload = () => {
+              if (img.width !== state.nativeWidth || img.height !== state.nativeHeight) {
+                applyCanvasDimensions(img.width, img.height);
+              }
+              ctx.drawImage(img, 0, 0);
+              URL.revokeObjectURL(url);
+            };
+            img.src = url;
+          }
+        } catch (_) {}
+        return;
+      }
+
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg.t === 'init') {
+          if (Array.isArray(msg.logs)) {
+            state.logs = msg.logs;
+            renderLogs();
+          }
+        } else if (msg.t === 'log') {
+          state.logs.push(msg.line);
+          if (state.logs.length > 300) state.logs.shift();
+          renderLogs();
+        } else if (msg.t === 'meta') {
+          state.displayInfo = msg;
+          updateDisplayInfoUi(msg);
+          updateStageHeader();
+        } else if (msg.t === 'status') {
+          const s = getSelectedSession();
+          if (s) {
+            s.status = msg.status;
+            renderSidebar();
+            updateStageHeader();
+          }
+        }
+      } catch (_) {}
+    };
+
+    ws.onclose = () => {
+      if (state.ws === ws && state.selectedSessionId === sessionId) {
+        setTimeout(() => {
+          if (state.selectedSessionId === sessionId && (!state.ws || state.ws.readyState > 1)) {
+            connectWebSocket(sessionId);
+          }
+        }, 2000);
+      }
+    };
+  }
+
+  function sendWs(obj) {
+    if (state.ws && state.ws.readyState === 1) {
+      state.ws.send(JSON.stringify(obj));
+    }
+  }
+
+  function updateDisplayInfoUi(meta) {
+    if (!meta) return;
+    if (meta.isTextInput) {
+      els.textInputBar.classList.add('highlight');
+      els.lcduiPromptBadge.classList.remove('hidden');
+      const titlePart = meta.label || meta.title || meta.displayType;
+      els.lcduiPromptHint.textContent = `Đang nhập tại: ${titlePart}`;
+      if (document.activeElement !== els.textInputField && meta.text && !els.textInputField.value) {
+        els.textInputField.value = meta.text;
+      }
+    } else {
+      els.textInputBar.classList.remove('highlight');
+      els.lcduiPromptBadge.classList.add('hidden');
+      els.lcduiPromptHint.textContent = 'Nhập / dán tiếng Việt, tài khoản, mật khẩu hoặc lệnh chat rồi gửi vào game:';
+    }
+  }
+
+  function renderLogs() {
+    if (!state.showLogs) return;
+    els.logsContent.textContent = state.logs.join('\n');
+    els.logsContent.scrollTop = els.logsContent.scrollHeight;
+  }
+
+  // Canvas pointer / touch mapping
+  function getCanvasCoords(ev) {
+    const rect = els.gameCanvas.getBoundingClientRect();
+    const x = Math.max(0, Math.min(state.nativeWidth - 1, Math.round(((ev.clientX - rect.left) / rect.width) * state.nativeWidth)));
+    const y = Math.max(0, Math.min(state.nativeHeight - 1, Math.round(((ev.clientY - rect.top) / rect.height) * state.nativeHeight)));
+    return { x, y };
+  }
+
+  els.gameCanvas.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    els.canvasWrapper.focus();
+    state.pointerDown = true;
+    els.gameCanvas.setPointerCapture(e.pointerId);
+    const { x, y } = getCanvasCoords(e);
+    sendWs({ t: 'ptr', act: 'down', x, y });
+  });
+
+  els.gameCanvas.addEventListener('pointermove', (e) => {
+    if (!state.pointerDown) return;
+    const { x, y } = getCanvasCoords(e);
+    sendWs({ t: 'ptr', act: 'move', x, y });
+  });
+
+  function endPointer(e) {
+    if (!state.pointerDown) return;
+    state.pointerDown = false;
+    const { x, y } = getCanvasCoords(e);
+    sendWs({ t: 'ptr', act: 'up', x, y });
+  }
+  els.gameCanvas.addEventListener('pointerup', endPointer);
+  els.gameCanvas.addEventListener('pointercancel', endPointer);
+
+  // Virtual keypad
+  document.querySelectorAll('.kp-btn[data-key]').forEach((btn) => {
+    const code = Number(btn.dataset.key);
+    let active = false;
+    const press = (e) => {
+      e.preventDefault();
+      if (active) return;
+      active = true;
+      btn.classList.add('pressed');
+      sendWs({ t: 'key', code, down: true });
+    };
+    const release = (e) => {
+      if (!active) return;
+      e.preventDefault();
+      active = false;
+      btn.classList.remove('pressed');
+      sendWs({ t: 'key', code, down: false });
+    };
+    btn.addEventListener('pointerdown', press);
+    btn.addEventListener('pointerup', release);
+    btn.addEventListener('pointerleave', release);
+    btn.addEventListener('pointercancel', release);
+  });
+
+  // Physical Keyboard -> J2ME
+  function mapPhysicalKey(e) {
+    switch (e.key) {
+      case 'ArrowUp': return -1;
+      case 'ArrowDown': return -2;
+      case 'ArrowLeft': return -3;
+      case 'ArrowRight': return -4;
+      case 'Enter': return -5;
+      case ' ': return state.qwertyMode ? 32 : -5;
+      case 'F1': return -6;
+      case 'F2': return -7;
+      case 'Backspace': return -8;
+      case 'q':
+      case 'Q': return state.qwertyMode ? e.key.charCodeAt(0) : -6;
+      case 'e':
+      case 'E': return state.qwertyMode ? e.key.charCodeAt(0) : -7;
+      default:
+        if (/^[0-9*#]$/.test(e.key)) {
+          return e.key.charCodeAt(0);
+        }
+        if (state.qwertyMode && e.key.length === 1) {
+          return e.key.charCodeAt(0);
+        }
+        return null;
+    }
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (state.view !== 'focus' || !getSelectedSession()) return;
+    const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    const code = mapPhysicalKey(e);
+    if (code !== null) {
+      e.preventDefault();
+      if (!e.repeat) {
+        sendWs({ t: 'key', code, down: true });
+      }
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (state.view !== 'focus' || !getSelectedSession()) return;
+    const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    const code = mapPhysicalKey(e);
+    if (code !== null) {
+      e.preventDefault();
+      sendWs({ t: 'key', code, down: false });
+    }
+  });
+
+  // Text bar actions
+  function sendTextFromBar(submit) {
+    const val = els.textInputField.value;
+    const mode = els.selectTextMode.value;
+    sendWs({ t: 'text', value: val, submit, mode });
+    toast(submit ? 'Đã gửi chữ + OK vào game' : 'Đã gửi chữ vào game', 'success');
+  }
+  els.btnSendText.addEventListener('click', () => sendTextFromBar(false));
+  els.btnSendTextSubmit.addEventListener('click', () => sendTextFromBar(true));
+  els.textInputField.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      sendTextFromBar(true);
+    }
+  });
+
+  // Toolbar bindings
+  els.btnStart.addEventListener('click', () => {
+    const s = getSelectedSession();
+    if (s) handleQuickSessionAction('start', s.id);
+  });
+  els.btnStop.addEventListener('click', () => {
+    const s = getSelectedSession();
+    if (s) handleQuickSessionAction('stop', s.id);
+  });
+  els.btnRestart.addEventListener('click', async () => {
+    const s = getSelectedSession();
+    if (!s) return;
+    try {
+      await api(`/api/sessions/${s.id}/restart`, { method: 'POST' });
+      toast('Đang khởi động lại phiên...', 'success');
+      await loadAllData();
+      connectWebSocket(s.id);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+  els.btnPause.addEventListener('click', () => {
+    const paused = Boolean(state.displayInfo && state.displayInfo.paused);
+    sendWs({ t: 'pause', paused: !paused });
+  });
+  els.selectResolution.addEventListener('change', () => {
+    const [w, h] = els.selectResolution.value.split('x').map(Number);
+    sendWs({ t: 'resize', w, h });
+    applyCanvasDimensions(w, h);
+  });
+  els.selectFpsProfile.addEventListener('change', () => {
+    const [active, idle] = els.selectFpsProfile.value.split('/').map(Number);
+    sendWs({ t: 'fps', active, idle });
+  });
+  els.selectZoom.addEventListener('change', () => {
+    state.zoom = els.selectZoom.value;
+    applyCanvasDimensions(state.nativeWidth, state.nativeHeight);
+  });
+  els.chkAutoRestart.addEventListener('change', async () => {
+    const s = getSelectedSession();
+    if (!s) return;
+    try {
+      await api(`/api/sessions/${s.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ autoRestart: els.chkAutoRestart.checked }),
+      });
+      toast('Đã cập nhật Auto-Restart');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+  els.btnToggleQwerty.addEventListener('click', () => {
+    state.qwertyMode = !state.qwertyMode;
+    els.btnToggleQwerty.classList.toggle('active', state.qwertyMode);
+    els.btnToggleQwerty.textContent = state.qwertyMode ? '⌨ QWERTY: Bật' : '⌨ QWERTY: Tắt';
+  });
+  els.btnToggleKeypad.addEventListener('click', () => {
+    state.showKeypad = !state.showKeypad;
+    els.btnToggleKeypad.classList.toggle('active', state.showKeypad);
+    els.keypadPanel.classList.toggle('hidden', !state.showKeypad);
+  });
+  els.btnToggleLogs.addEventListener('click', () => {
+    state.showLogs = !state.showLogs;
+    els.btnToggleLogs.classList.toggle('active', state.showLogs);
+    els.logsDrawer.classList.toggle('hidden', !state.showLogs);
+    renderLogs();
+  });
+  els.btnClearLogsView.addEventListener('click', () => {
+    state.showLogs = false;
+    els.btnToggleLogs.classList.remove('active');
+    els.logsDrawer.classList.add('hidden');
+  });
+  els.btnScreenshot.addEventListener('click', () => {
+    const s = getSelectedSession();
+    if (!s) return;
+    const link = document.createElement('a');
+    link.href = `/api/sessions/${s.id}/screenshot?t=${Date.now()}`;
+    link.download = `${s.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.png`;
+    link.click();
+  });
+  els.btnResetRms.addEventListener('click', async () => {
+    const s = getSelectedSession();
+    if (!s) return;
+    if (!confirm(`Xóa toàn bộ dữ liệu RMS (tài khoản đã lưu, cài đặt) của phiên "${s.name}"?`)) return;
+    try {
+      await api(`/api/sessions/${s.id}/reset-rms`, { method: 'POST' });
+      toast('Đã xóa RMS của phiên', 'success');
+      await loadAllData();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+  els.btnDeleteSession.addEventListener('click', async () => {
+    const s = getSelectedSession();
+    if (!s) return;
+    if (!confirm(`Xóa hẳn phiên "${s.name}" và dữ liệu RMS riêng?`)) return;
+    try {
+      await api(`/api/sessions/${s.id}`, { method: 'DELETE' });
+      toast('Đã xóa phiên');
+      state.selectedSessionId = null;
+      await loadAllData();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  // View Switcher & Grid
+  function setView(view) {
+    state.view = view;
+    els.btnViewFocus.classList.toggle('active', view === 'focus');
+    els.btnViewGrid.classList.toggle('active', view === 'grid');
+    els.focusView.classList.toggle('hidden', view !== 'focus');
+    els.gridView.classList.toggle('hidden', view !== 'grid');
+    if (view === 'grid') {
+      renderGrid();
+    }
+  }
+  els.btnViewFocus.addEventListener('click', () => setView('focus'));
+  els.btnViewGrid.addEventListener('click', () => setView('grid'));
+  els.btnGridRefresh.addEventListener('click', () => loadAllData());
+
+  function renderGrid() {
+    els.sessionGrid.innerHTML = '';
+    if (state.sessions.length === 0) {
+      els.sessionGrid.innerHTML = '<div class="muted">Chưa có phiên nào.</div>';
+      return;
+    }
+    const ts = Date.now();
+    for (const s of state.sessions) {
+      const card = document.createElement('div');
+      card.className = 'grid-card';
+      card.innerHTML = `
+        <div class="grid-thumb-box">
+          ${s.hasFrame
+            ? `<img src="/api/sessions/${s.id}/screenshot?t=${ts}" alt="${escapeHtml(s.name)}">`
+            : `<span class="muted small">${s.status === 'running' ? 'Đang lấy ảnh...' : 'Phiên đang dừng'}</span>`}
+        </div>
+        <div class="grid-card-body">
+          <div class="card-top">
+            <strong class="card-name">${escapeHtml(s.name)}</strong>
+            <span class="${statusBadgeClass(s.status)}">${statusLabel(s.status)}</span>
+          </div>
+          <div class="card-meta">
+            <span>${escapeHtml(s.jarName)}</span>
+            <span>${s.status === 'running' ? formatUptime(s.uptimeMs) : `${s.width}×${s.height}`}</span>
+          </div>
+          <div class="card-actions">
+            ${s.status === 'stopped'
+              ? `<button class="btn btn-sm btn-success" style="flex:1" data-grid-act="start">▶ Chạy</button>`
+              : `<button class="btn btn-sm btn-danger" style="flex:1" data-grid-act="stop">■ Dừng</button>`}
+            <button class="btn btn-sm btn-secondary" data-grid-act="open">Điều khiển</button>
+          </div>
+        </div>
+      `;
+      card.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-grid-act]');
+        if (btn) {
+          e.stopPropagation();
+          const act = btn.dataset.gridAct;
+          if (act === 'start' || act === 'stop') {
+            handleQuickSessionAction(act, s.id);
+            return;
+          }
+        }
+        selectSession(s.id);
+        setView('focus');
+      });
+      els.sessionGrid.appendChild(card);
+    }
+  }
+
+  // Modals
+  function openSessionModal(preselectJarId = null) {
+    els.sessionModalError.classList.add('hidden');
+    els.sessJarId.innerHTML = '';
+    if (state.jars.length === 0) {
+      toast('Hãy Upload hoặc Import ít nhất 1 file .JAR trước', 'error');
+      openJarModal();
+      return;
+    }
+    for (const j of state.jars) {
+      const opt = document.createElement('option');
+      opt.value = j.id;
+      opt.textContent = `${j.midletName} (${j.originalName})`;
+      els.sessJarId.appendChild(opt);
+    }
+    if (preselectJarId) {
+      els.sessJarId.value = preselectJarId;
+    }
+    const selectedJar = state.jars.find((j) => j.id === els.sessJarId.value);
+    const nextNum = state.sessions.length + 1;
+    els.sessName.value = `${selectedJar ? selectedJar.midletName : 'Acc'} #${nextNum}`;
+    els.sessionModal.classList.remove('hidden');
+  }
+
+  function openJarModal() {
+    els.jarModalError.classList.add('hidden');
+    els.jarModal.classList.remove('hidden');
+  }
+
+  document.querySelectorAll('[data-close]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.getElementById(btn.dataset.close).classList.add('hidden');
+    });
+  });
+
+  els.btnOpenSessionModal.addEventListener('click', () => openSessionModal());
+  els.btnNewSessionMini.addEventListener('click', () => openSessionModal());
+  els.btnEmptyCreateSession.addEventListener('click', () => openSessionModal());
+  els.btnOpenJarModal.addEventListener('click', openJarModal);
+  els.btnNewJarMini.addEventListener('click', openJarModal);
+  els.btnEmptyUploadJar.addEventListener('click', openJarModal);
+
+  els.sessResPreset.addEventListener('change', () => {
+    const val = els.sessResPreset.value;
+    if (val === 'custom') {
+      els.customResRow.classList.remove('hidden');
+    } else {
+      els.customResRow.classList.add('hidden');
+      const [w, h] = val.split('x').map(Number);
+      els.sessWidth.value = w;
+      els.sessHeight.value = h;
+    }
+  });
+
+  els.createSessionForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.sessionModalError.classList.add('hidden');
+    try {
+      const created = await api('/api/sessions', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: els.sessName.value,
+          jarId: els.sessJarId.value,
+          width: Number(els.sessWidth.value),
+          height: Number(els.sessHeight.value),
+          maxMemMb: Number(els.sessMaxMem.value),
+          activeFps: Number(els.sessActiveFps.value),
+          idleFps: Number(els.sessIdleFps.value),
+          autoRestart: els.sessAutoRestart.checked,
+        }),
+      });
+      els.sessionModal.classList.add('hidden');
+      const id = created.session.id;
+      if (els.sessStartImmediately.checked) {
+        await api(`/api/sessions/${id}/start`, { method: 'POST' });
+      }
+      state.selectedSessionId = id;
+      localStorage.setItem('j2me_selected_session', id);
+      await loadAllData();
+      setView('focus');
+      toast('Đã tạo phiên treo thành công', 'success');
+    } catch (err) {
+      els.sessionModalError.textContent = err.message;
+      els.sessionModalError.classList.remove('hidden');
+    }
+  });
+
+  // Upload & Import JAR
+  async function uploadJarFile(file) {
+    if (!file) return;
+    els.jarModalError.classList.add('hidden');
+    const fd = new FormData();
+    fd.append('jar', file);
+    try {
+      const data = await api('/api/jars/upload', { method: 'POST', body: fd });
+      els.jarModal.classList.add('hidden');
+      toast(`Đã thêm ${data.jar.midletName} (${data.jar.originalName})`, 'success');
+      await loadAllData();
+    } catch (err) {
+      els.jarModalError.textContent = err.message;
+      els.jarModalError.classList.remove('hidden');
+      toast(err.message, 'error');
+    }
+  }
+
+  function wireDropZone(zone) {
+    zone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      zone.classList.add('dragover');
+    });
+    zone.addEventListener('dragleave', () => zone.classList.remove('dragover'));
+    zone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      zone.classList.remove('dragover');
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) uploadJarFile(file);
+    });
+  }
+  wireDropZone(els.sidebarDropZone);
+  wireDropZone(els.modalDropZone);
+
+  els.btnPickJarFile.addEventListener('click', () => els.jarFileInput.click());
+  els.jarFileInput.addEventListener('change', () => {
+    if (els.jarFileInput.files[0]) {
+      uploadJarFile(els.jarFileInput.files[0]);
+      els.jarFileInput.value = '';
+    }
+  });
+
+  els.importLocalJarForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.jarModalError.classList.add('hidden');
+    try {
+      const data = await api('/api/jars/import', {
+        method: 'POST',
+        body: JSON.stringify({ filePath: els.localJarPath.value }),
+      });
+      els.jarModal.classList.add('hidden');
+      els.localJarPath.value = '';
+      toast(`Đã import ${data.jar.midletName}`, 'success');
+      await loadAllData();
+    } catch (err) {
+      els.jarModalError.textContent = err.message;
+      els.jarModalError.classList.remove('hidden');
+    }
+  });
+
+  async function deleteJar(id) {
+    if (!confirm('Xóa file .JAR này khỏi kho? (Các phiên đã tạo dùng file này sẽ không chạy được nữa)')) return;
+    try {
+      await api(`/api/jars/${id}`, { method: 'DELETE' });
+      toast('Đã xóa file .JAR');
+      await loadAllData();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  // Auth
+  els.authForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.authError.classList.add('hidden');
+    try {
+      await api('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ password: els.authPassword.value }),
+      });
+      els.authOverlay.classList.add('hidden');
+      els.authPassword.value = '';
+      await loadAllData();
+      startPolling();
+    } catch (err) {
+      els.authError.textContent = err.message;
+      els.authError.classList.remove('hidden');
+    }
+  });
+
+  els.btnLogout.addEventListener('click', async () => {
+    await api('/api/auth/logout', { method: 'POST' });
+    location.reload();
+  });
+
+  window.addEventListener('resize', () => {
+    if (state.zoom === 'auto' && getSelectedSession()) {
+      applyCanvasDimensions(state.nativeWidth, state.nativeHeight);
+    }
+  });
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  init();
+})();
