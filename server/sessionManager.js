@@ -4,7 +4,7 @@ const net = require('net');
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 
-const MAX_LOGS = 300;
+const MAX_LOGS = 500;
 const PACKET_FRAME = 1;
 const PACKET_META = 2;
 const WS_BACKPRESSURE_BYTES = 128 * 1024;
@@ -81,6 +81,8 @@ class SessionManager {
         restartTimer: null,
         lastExitCode: null,
         rssMb: null,
+        lastRawLog: null,
+        lastRawRepeat: 1,
       });
     }
     return this.runtimes.get(id);
@@ -240,6 +242,8 @@ class SessionManager {
     rt.tcpBuf = Buffer.alloc(0);
     rt.stdoutRemainder = '';
     rt.stderrRemainder = '';
+    rt.lastRawLog = null;
+    rt.lastRawRepeat = 1;
     const workDir = this._sessionWorkDir(id);
     const cp = `${this.javaBridgeBuild}${path.delimiter}${this.freej2meJar}`;
 
@@ -248,6 +252,7 @@ class SessionManager {
       '-Xms24m',
       `-Xmx${s.maxMemMb}m`,
       '-XX:+UseSerialGC',
+      '-XX:-OmitStackTraceInFastThrow',
       '-XX:MaxMetaspaceSize=64m',
       '-XX:ReservedCodeCacheSize=32m',
       '-XX:MinHeapFreeRatio=10',
@@ -673,7 +678,21 @@ class SessionManager {
   }
 
   _appendLog(rt, line) {
-    const stamped = `${new Date().toISOString().slice(11, 19)} ${line}`;
+    const ts = new Date().toISOString().slice(11, 19);
+    if (line === rt.lastRawLog && rt.logs.length > 0) {
+      rt.lastRawRepeat += 1;
+      const count = rt.lastRawRepeat;
+      const stamped = `${ts} ${line} (x${count})`;
+      rt.logs[rt.logs.length - 1] = stamped;
+      if (count === 2 || count === 5 || count === 10 || count === 25 || count === 50 || count % 100 === 0) {
+        this._broadcastJson(rt, { t: 'log', line: stamped });
+      }
+      return;
+    }
+
+    rt.lastRawLog = line;
+    rt.lastRawRepeat = 1;
+    const stamped = `${ts} ${line}`;
     rt.logs.push(stamped);
     if (rt.logs.length > MAX_LOGS) {
       rt.logs.splice(0, rt.logs.length - MAX_LOGS);

@@ -132,6 +132,13 @@ public final class LcduiTextHelper {
         }
     }
 
+    public static void syncSize(Displayable d, int w, int h) {
+        if (d != null) {
+            d.width = w;
+            d.height = h;
+        }
+    }
+
     public static String escapeJson(String s) {
         if (s == null || s.isEmpty()) {
             return "";

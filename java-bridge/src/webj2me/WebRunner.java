@@ -123,6 +123,7 @@ public class WebRunner {
         });
 
         applyConfigSettings(idleFps);
+        Mobile.compatOverridePlatformChecks = false;
 
         String jarUri = jarFile.toURI().toString();
         if (!Mobile.getPlatform().load(jarUri)) {
@@ -134,6 +135,7 @@ public class WebRunner {
         // Re-apply after load() because load() invokes Mobile.config.init(suitename)
         applyConfigSettings(idleFps);
         Mobile.updateSettings();
+        Mobile.compatOverridePlatformChecks = false;
         Mobile.sound = false;
         Mobile.numExclusiveSynths = 1;
         Mobile.getPlatform().resizeLCD(width, height);
@@ -188,6 +190,7 @@ public class WebRunner {
         Mobile.config.settings.put("scrheight", String.valueOf(height));
         Mobile.config.settings.put("phone", "Standard");
         Mobile.config.settings.put("fps", String.valueOf(targetFps));
+        Mobile.config.settings.put("compatoverrideplatchecks", "off");
         if (Mobile.config.sysSettings != null) {
             Mobile.config.sysSettings.put("sound", "off");
         }
@@ -560,13 +563,32 @@ public class WebRunner {
                 emitMetaNow();
             }
         } else if ("resize".equals(t)) {
-            int nw = Math.max(96, Math.min(1080, getInt(cmd, "w", width)));
-            int nh = Math.max(96, Math.min(1920, getInt(cmd, "h", height)));
+            final int nw = Math.max(96, Math.min(1080, getInt(cmd, "w", width)));
+            final int nh = Math.max(96, Math.min(1920, getInt(cmd, "h", height)));
             if (nw != width || nh != height) {
                 width = nw;
                 height = nh;
                 applyConfigSettings(viewerCount > 0 ? activeFps : idleFps);
-                Mobile.getPlatform().resizeLCD(nw, nh);
+                Display disp = Mobile.getDisplay();
+                if (disp != null) {
+                    final Displayable cur = disp.getCurrent();
+                    final AtomicBoolean done = new AtomicBoolean(false);
+                    disp.postInputEvent(() -> {
+                        try {
+                            LcduiTextHelper.syncSize(cur, nw, nh);
+                            Mobile.getPlatform().resizeLCD(nw, nh);
+                            LcduiTextHelper.syncSize(disp.getCurrent(), nw, nh);
+                        } finally {
+                            done.set(true);
+                        }
+                    });
+                    long deadline = System.currentTimeMillis() + 500;
+                    while (!done.get() && System.currentTimeMillis() < deadline) {
+                        sleepQuiet(10);
+                    }
+                } else {
+                    Mobile.getPlatform().resizeLCD(nw, nh);
+                }
                 markDirty();
                 requestSnapshot();
                 emitMetaNow();
