@@ -10,13 +10,14 @@ const PACKET_META = 2;
 const WS_BACKPRESSURE_BYTES = 128 * 1024;
 
 class SessionManager {
-  constructor({ dataDir, javaBridgeBuild, freej2meJar, jarManager }) {
+  constructor({ dataDir, javaBridgeBuild, freej2meJar, jarManager, proxyManager = null }) {
     this.dataDir = dataDir;
     this.sessionsDir = path.join(dataDir, 'sessions');
     this.sessionsFile = path.join(dataDir, 'sessions.json');
     this.javaBridgeBuild = javaBridgeBuild;
     this.freej2meJar = freej2meJar;
     this.jarManager = jarManager;
+    this.proxyManager = proxyManager;
 
     fs.mkdirSync(this.sessionsDir, { recursive: true });
     this.sessions = this._loadSessions();
@@ -97,9 +98,15 @@ class SessionManager {
   _serializeSession(s) {
     const rt = this._ensureRuntime(s.id);
     const jar = this.jarManager.getJar(s.jarId);
+    const proxy = s.proxyId && this.proxyManager ? this.proxyManager.getProxy(s.proxyId) : null;
+    const proxyLabel = proxy
+      ? `${proxy.type.toUpperCase()} ${proxy.host}:${proxy.port}${proxy.label ? ` (${proxy.label})` : ''}`
+      : 'IP gốc (Direct)';
     const uptimeMs = rt.status === 'running' && rt.startedAt ? Date.now() - rt.startedAt : 0;
     return {
       ...s,
+      proxyId: proxy ? proxy.id : null,
+      proxyLabel,
       wantedRunning: Boolean(s.wantedRunning),
       jarName: jar ? jar.midletName : '(JAR đã xóa)',
       jarFile: jar ? jar.originalName : '',
@@ -132,11 +139,16 @@ class SessionManager {
       throw new Error('Không tìm thấy file .jar được chọn');
     }
 
+    const proxyId = opts.proxyId && this.proxyManager && this.proxyManager.getProxy(opts.proxyId)
+      ? opts.proxyId
+      : null;
+
     const id = `acc_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
     const session = {
       id,
       name: String(opts.name || jar.midletName || 'Phiên mới').trim().slice(0, 60),
       jarId: jar.id,
+      proxyId,
       width: clampInt(opts.width, 96, 1080, 240),
       height: clampInt(opts.height, 96, 1920, 320),
       activeFps: clampInt(opts.activeFps, 1, 60, 24),
@@ -164,6 +176,15 @@ class SessionManager {
     }
     if (patch.jarId && this.jarManager.getJar(patch.jarId)) {
       s.jarId = patch.jarId;
+    }
+    if (patch.proxyId !== undefined) {
+      if (!patch.proxyId) {
+        s.proxyId = null;
+      } else if (this.proxyManager && this.proxyManager.getProxy(patch.proxyId)) {
+        s.proxyId = patch.proxyId;
+      } else {
+        throw new Error('Proxy được chọn không tồn tại');
+      }
     }
     if (patch.width !== undefined) s.width = clampInt(patch.width, 96, 1080, s.width);
     if (patch.height !== undefined) s.height = clampInt(patch.height, 96, 1920, s.height);
@@ -202,6 +223,19 @@ class SessionManager {
       }
     }
     return true;
+  }
+
+  clearProxyFromSessions(proxyId) {
+    let changed = false;
+    for (const s of this.sessions) {
+      if (s.proxyId === proxyId) {
+        s.proxyId = null;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this._saveSessions();
+    }
   }
 
   async startSession(id) {
@@ -247,6 +281,25 @@ class SessionManager {
     const workDir = this._sessionWorkDir(id);
     const cp = `${this.javaBridgeBuild}${path.delimiter}${this.freej2meJar}`;
 
+    const proxy = s.proxyId && this.proxyManager ? this.proxyManager.getProxy(s.proxyId) : null;
+    const proxyProps = [];
+    if (proxy) {
+      proxyProps.push(
+        `-Dwebj2me.proxy.type=${proxy.type}`,
+        `-Dwebj2me.proxy.host=${proxy.host}`,
+        `-Dwebj2me.proxy.port=${proxy.port}`,
+        '-Djdk.http.auth.tunneling.disabledSchemes=',
+        '-Djdk.http.auth.proxying.disabledSchemes='
+      );
+      if (proxy.username) {
+        proxyProps.push(`-Dwebj2me.proxy.user=${proxy.username}`);
+        proxyProps.push(`-Dwebj2me.proxy.pass=${proxy.password || ''}`);
+      }
+      if (proxy.type === 'socks4') {
+        proxyProps.push('-DsocksProxyVersion=4');
+      }
+    }
+
     const args = [
       '-Djava.awt.headless=true',
       '-Xms24m',
@@ -258,6 +311,7 @@ class SessionManager {
       '-XX:MinHeapFreeRatio=10',
       '-XX:MaxHeapFreeRatio=25',
       '-Dfile.encoding=UTF-8',
+      ...proxyProps,
       '-cp',
       cp,
       'webj2me.WebRunner',
@@ -273,6 +327,9 @@ class SessionManager {
       String(s.idleFps),
     ];
 
+    if (proxy) {
+      this._appendLog(rt, `[System] Proxy: ${proxy.type.toUpperCase()} ${proxy.host}:${proxy.port}${proxy.username ? ' (auth)' : ''}`);
+    }
     this._appendLog(rt, `[System] Starting JVM (${s.width}x${s.height}, Xmx${s.maxMemMb}m): ${jar.originalName}`);
     const proc = spawn('java', args, {
       cwd: workDir,

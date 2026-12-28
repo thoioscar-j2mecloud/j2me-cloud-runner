@@ -24,8 +24,20 @@ Chạy các file game Java ME (`.jar` như các ứng dụng và game Java ME c�
   - JVM dùng `-Xms24m -XX:+UseSerialGC -XX:MaxMetaspaceSize=64m -XX:ReservedCodeCacheSize=32m -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=25` giảm đáng kể RAM mỗi acc.
   - Bộ mã hóa `FastPngEncoder` trực tiếp trên buffer RGB + so sánh pixel (`Arrays.equals`) bỏ qua frame tĩnh + thức dậy ngay khi game vẽ frame mới (`wait/notifyAll`).
   - Khi không có ai mở tab xem (`0 viewer`), tự hạ về `idleFps` (mặc định `4 FPS`) và ngừng encode PNG.
-- **Mạng TCP Socket & HTTP thật**: Ghi đè `javax.microedition.io.Connector`, `SocketConnectionImpl`, `HttpConnectionImpl` để game online kết nối trực tiếp server game.
+- **Mạng TCP Socket & HTTP thật + Kho Proxy đa giao thức**: Ghi đè `javax.microedition.io.Connector`, `SocketConnectionImpl`, `HttpConnectionImpl` với `ProxyConfig` hỗ trợ **SOCKS5**, **HTTP/HTTPS (`CONNECT`)**, và **SOCKS4/4a** riêng cho từng acc.
 - **Treo nhiều Acc độc lập**: Mỗi phiên chạy trên 1 tiến trình JVM riêng với thư mục `data/sessions/<sessionId>/` riêng — tách biệt hoàn toàn dữ liệu đăng nhập (`rms/`) và cài đặt.
+
+---
+
+## 0.5. Dùng Proxy đa giao thức để chia mỗi 1–2 acc / IP
+Khi máy Windows 365 chỉ có 1 IP gốc nhưng bạn cần treo nhiều acc trên các IP khác nhau:
+1. Bấm **🌐 Kho Proxy** trên thanh trên cùng để dán hàng loạt proxy theo nhiều định dạng:
+   - `socks5://user:pass@ip:port` hoặc `socks5://ip:port` *(khuyên dùng — ổn định nhất cho TCP Socket)*
+   - `http://user:pass@ip:port` hoặc `https://ip:port` *(tự động dùng đường hầm `HTTP CONNECT` nếu proxy mở cổng game)*
+   - `socks4://ip:port` / `socks4a://ip:port`
+   - Dạng rút gọn: `ip:port` hoặc `ip:port:user:pass` (thêm `#Tên` ở cuối để đặt nhãn).
+2. Bấm **🔍 Test** / **🔍 Kiểm tra tất cả** để kiểm tra **IP đầu ra thực tế**, độ trễ (ping), và xác nhận proxy **có mở cổng `19128`** của game Avatar hay bị chặn.
+3. Gán Proxy trực tiếp khi **+ Tạo phiên treo** hoặc đổi ngay trên thanh điều khiển của phiên (Web sẽ hiển thị bộ đếm `X/2 acc` cho từng proxy).
 
 ---
 

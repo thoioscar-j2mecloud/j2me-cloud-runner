@@ -60,7 +60,7 @@ public class HttpConnectionImpl implements HttpConnection, com.nttdocomo.io.Http
             return;
         }
 
-        HttpURLConnection conn = (HttpURLConnection) parsedUrl.openConnection();
+        HttpURLConnection conn = ProxyConfig.openHttpConnection(parsedUrl);
         conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
         conn.setReadTimeout(READ_TIMEOUT_MS);
         conn.setInstanceFollowRedirects(true);

@@ -43,6 +43,7 @@
         <button id="btnViewFocus" class="btn btn-sm active" data-view="focus">Điều khiển</button>
         <button id="btnViewGrid" class="btn btn-sm" data-view="grid">Lưới nhiều acc</button>
       </div>
+      <button id="btnOpenProxyModal" class="btn btn-sm btn-secondary">🌐 Kho Proxy (<span id="proxyCountLabel">0</span>)</button>
       <button id="btnOpenJarModal" class="btn btn-sm btn-secondary">+ Upload .JAR</button>
       <button id="btnOpenSessionModal" class="btn btn-sm btn-primary">+ Tạo phiên treo</button>
       <button id="btnLogout" class="btn btn-sm btn-ghost hidden">Thoát</button>
@@ -138,6 +139,10 @@
                 <option value="1">1x</option>
                 <option value="1.5">1.5x</option>
                 <option value="2">2x</option>
+              </select>
+
+              <select id="selectSessionProxy" class="select-sm" title="IP / Proxy mạng cho phiên này">
+                <option value="">🌐 IP gốc (Direct)</option>
               </select>
 
               <label class="toggle-chip" title="Tự khởi động lại nếu game bị crash">
@@ -270,6 +275,12 @@
           <select id="sessJarId" required></select>
         </label>
         <label class="field">
+          <span>Proxy mạng (IP riêng — chia mỗi 2 acc / IP)</span>
+          <select id="sessProxyId">
+            <option value="">🌐 IP gốc máy chủ (Direct)</option>
+          </select>
+        </label>
+        <label class="field">
           <span>Chế độ tối ưu RAM / FPS</span>
           <select id="sessOptPreset">
             <option value="eco" selected>Siêu nhẹ — Treo nhiều acc (Win365 4GB): 240×320 · 128MB · 24/4 FPS</option>
@@ -362,6 +373,40 @@
         </div>
       </form>
       <div id="jarModalError" class="error-text hidden"></div>
+    </div>
+  </div>
+
+  <!-- Proxy Pool Manager Modal -->
+  <div id="proxyModal" class="overlay hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h3>🌐 Kho Proxy đa giao thức (SOCKS5 / HTTP / SOCKS4)</h3>
+        <button class="icon-btn" data-close="proxyModal">✕</button>
+      </div>
+      <p class="muted small" style="margin:0">
+        Hỗ trợ dán nhiều dòng cùng lúc: <code>ip:port</code>, <code>ip:port:user:pass</code>, <code>socks5://user:pass@ip:port</code>, <code>http://user:pass@ip:port</code>, <code>socks4://ip:port</code> (thêm <code>#Tên</code> ở cuối để đặt nhãn).
+      </p>
+
+      <form id="addProxyForm" class="proxy-form">
+        <div class="proxy-form-row">
+          <label class="field" style="min-width:170px;margin:0">
+            <span>Loại mặc định (nếu thiếu prefix)</span>
+            <select id="proxyDefaultType">
+              <option value="socks5" selected>SOCKS5 (Khuyên dùng)</option>
+              <option value="http">HTTP / HTTPS (CONNECT)</option>
+              <option value="socks4">SOCKS4 / SOCKS4a</option>
+            </select>
+          </label>
+          <div class="proxy-form-btns">
+            <button type="submit" class="btn btn-primary btn-sm">+ Thêm Proxy</button>
+            <button type="button" id="btnCheckAllProxies" class="btn btn-secondary btn-sm">🔍 Kiểm tra tất cả</button>
+          </div>
+        </div>
+        <textarea id="proxyBulkInput" rows="3" placeholder="Ví dụ:&#10;socks5://user:pass@103.1.2.3:1080 #VNPT-1&#10;http://user:pass@45.11.22.33:8080 #Proxy4G&#10;113.160.10.20:1080"></textarea>
+        <div id="proxyModalError" class="error-text hidden"></div>
+      </form>
+
+      <div id="proxyList" class="proxy-list"></div>
     </div>
   </div>
 

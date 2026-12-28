@@ -110,6 +110,9 @@ public class WebRunner {
 
     private void boot(File jarFile) throws Exception {
         System.setProperty("java.awt.headless", "true");
+        if (javax.microedition.io.ProxyConfig.isEnabled()) {
+            System.out.println("[WebJ2ME-Net] Proxy enabled: " + javax.microedition.io.ProxyConfig.describe());
+        }
         // Set before constructing MobilePlatform so checkFileEncoding() never calls System.exit(0)
         MobilePlatform.isLibretro = true;
         Mobile.sound = false;

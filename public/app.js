@@ -8,6 +8,7 @@
 
   const state = {
     jars: [],
+    proxies: [],
     sessions: [],
     selectedSessionId: localStorage.getItem('j2me_selected_session') || null,
     view: 'focus',
@@ -38,6 +39,8 @@
     lanUrlPill: document.getElementById('lanUrlPill'),
     btnViewFocus: document.getElementById('btnViewFocus'),
     btnViewGrid: document.getElementById('btnViewGrid'),
+    btnOpenProxyModal: document.getElementById('btnOpenProxyModal'),
+    proxyCountLabel: document.getElementById('proxyCountLabel'),
     btnOpenJarModal: document.getElementById('btnOpenJarModal'),
     btnOpenSessionModal: document.getElementById('btnOpenSessionModal'),
     btnNewSessionMini: document.getElementById('btnNewSessionMini'),
@@ -72,6 +75,7 @@
     selectResolution: document.getElementById('selectResolution'),
     selectFpsProfile: document.getElementById('selectFpsProfile'),
     selectZoom: document.getElementById('selectZoom'),
+    selectSessionProxy: document.getElementById('selectSessionProxy'),
     chkAutoRestart: document.getElementById('chkAutoRestart'),
     btnToggleQwerty: document.getElementById('btnToggleQwerty'),
     btnToggleKeypad: document.getElementById('btnToggleKeypad'),
@@ -97,6 +101,7 @@
     createSessionForm: document.getElementById('createSessionForm'),
     sessName: document.getElementById('sessName'),
     sessJarId: document.getElementById('sessJarId'),
+    sessProxyId: document.getElementById('sessProxyId'),
     sessOptPreset: document.getElementById('sessOptPreset'),
     sessResPreset: document.getElementById('sessResPreset'),
     customResRow: document.getElementById('customResRow'),
@@ -115,6 +120,13 @@
     importLocalJarForm: document.getElementById('importLocalJarForm'),
     localJarPath: document.getElementById('localJarPath'),
     jarModalError: document.getElementById('jarModalError'),
+    proxyModal: document.getElementById('proxyModal'),
+    addProxyForm: document.getElementById('addProxyForm'),
+    proxyDefaultType: document.getElementById('proxyDefaultType'),
+    proxyBulkInput: document.getElementById('proxyBulkInput'),
+    btnCheckAllProxies: document.getElementById('btnCheckAllProxies'),
+    proxyModalError: document.getElementById('proxyModalError'),
+    proxyList: document.getElementById('proxyList'),
     toastContainer: document.getElementById('toastContainer'),
   };
 
@@ -205,13 +217,15 @@
   }
 
   async function loadAllData() {
-    const [health, jarsData, sessData] = await Promise.all([
+    const [health, jarsData, sessData, proxyData] = await Promise.all([
       api('/api/health'),
       api('/api/jars'),
       api('/api/sessions'),
+      api('/api/proxies'),
     ]);
     state.jars = jarsData.jars || [];
     state.sessions = sessData.sessions || [];
+    state.proxies = proxyData.proxies || [];
 
     updateHealthHeader(health);
 
@@ -224,6 +238,9 @@
 
     renderSidebar();
     renderStage();
+    if (!els.proxyModal.classList.contains('hidden')) {
+      renderProxyList();
+    }
     if (state.view === 'grid') {
       renderGrid();
     }
@@ -233,6 +250,9 @@
     if (health.lanUrls && health.lanUrls.length > 0) {
       els.lanUrlPill.textContent = health.lanUrls[0];
     }
+    if (els.proxyCountLabel) {
+      els.proxyCountLabel.textContent = String(state.proxies.length || health.proxyCount || 0);
+    }
     const rssPart = health.totalSessionRssMb ? ` · Acc ${health.totalSessionRssMb} MB` : '';
     els.serverStatsText.textContent = `RAM trống ${health.memory.freeMb} MB / ${health.memory.totalMb} MB${rssPart}`;
   }
@@ -240,11 +260,13 @@
   function startPolling() {
     setInterval(async () => {
       try {
-        const [health, sessData] = await Promise.all([
+        const [health, sessData, proxyData] = await Promise.all([
           api('/api/health'),
           api('/api/sessions'),
+          api('/api/proxies'),
         ]);
         state.sessions = sessData.sessions || [];
+        state.proxies = proxyData.proxies || [];
         updateHealthHeader(health);
         renderSidebar();
         updateStageHeader();
@@ -253,6 +275,27 @@
         }
       } catch (_) {}
     }, 5000);
+  }
+
+  function populateProxySelect(selectEl, selectedProxyId) {
+    if (!selectEl) return;
+    selectEl.innerHTML = '';
+    const directOpt = document.createElement('option');
+    directOpt.value = '';
+    directOpt.textContent = '🌐 IP gốc máy chủ (Direct)';
+    selectEl.appendChild(directOpt);
+
+    for (const p of state.proxies) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      const lbl = p.label ? ` (${p.label})` : '';
+      const chk = p.lastCheck
+        ? (p.lastCheck.gamePortOk ? ' · ✅19128' : (p.lastCheck.ok ? ' · ⚠Chặn19128' : ' · ❌Lỗi'))
+        : '';
+      opt.textContent = `${p.type.toUpperCase()} ${p.host}:${p.port}${lbl} [${p.usedByCount}/2 acc]${chk}`;
+      selectEl.appendChild(opt);
+    }
+    selectEl.value = selectedProxyId || '';
   }
 
   function renderSidebar() {
@@ -312,6 +355,7 @@
             <span>${escapeHtml(s.jarName)}</span>
             <span>${s.status === 'running' ? `${formatUptime(s.uptimeMs)}${ramTxt}` : `${s.width}×${s.height} · ${s.maxMemMb}MB`}</span>
           </div>
+          <div class="proxy-chip">🌐 ${escapeHtml(s.proxyLabel || 'IP gốc (Direct)')}</div>
           <div class="card-actions">
             ${s.status === 'stopped'
               ? `<button class="btn btn-sm btn-success full-width" data-action="start" data-id="${s.id}">▶ Chạy treo</button>`
@@ -475,6 +519,7 @@
     if (Array.from(els.selectFpsProfile.options).some((o) => o.value === fpsKey)) {
       els.selectFpsProfile.value = fpsKey;
     }
+    populateProxySelect(els.selectSessionProxy, s.proxyId);
     els.chkAutoRestart.checked = Boolean(s.autoRestart);
 
     if (isStopped) {
@@ -843,6 +888,31 @@
     state.zoom = els.selectZoom.value;
     applyCanvasDimensions(state.nativeWidth, state.nativeHeight);
   });
+  els.selectSessionProxy.addEventListener('change', async () => {
+    const s = getSelectedSession();
+    if (!s) return;
+    const proxyId = els.selectSessionProxy.value || null;
+    try {
+      await api(`/api/sessions/${s.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ proxyId }),
+      });
+      if (s.status !== 'stopped') {
+        if (confirm('Đã gán Proxy mới cho phiên. Bạn có muốn khởi động lại phiên để dùng IP mới ngay không?')) {
+          await api(`/api/sessions/${s.id}/restart`, { method: 'POST' });
+          toast('Đang khởi động lại với Proxy mới...', 'success');
+        } else {
+          toast('Đã lưu Proxy mới (sẽ áp dụng ở lần chạy tiếp theo)');
+        }
+      } else {
+        toast('Đã cập nhật Proxy cho phiên', 'success');
+      }
+      await loadAllData();
+    } catch (err) {
+      toast(err.message, 'error');
+      populateProxySelect(els.selectSessionProxy, s.proxyId);
+    }
+  });
   els.chkAutoRestart.addEventListener('change', async () => {
     const s = getSelectedSession();
     if (!s) return;
@@ -952,6 +1022,7 @@
             <span>${escapeHtml(s.jarName)}</span>
             <span>${s.status === 'running' ? `${formatUptime(s.uptimeMs)} · ${ramStr}` : `${s.width}×${s.height} · ${s.maxMemMb}MB`}</span>
           </div>
+          <div class="proxy-chip">🌐 ${escapeHtml(s.proxyLabel || 'IP gốc (Direct)')}</div>
           <div class="card-actions">
             ${s.status === 'stopped'
               ? `<button class="btn btn-sm btn-success" style="flex:1" data-grid-act="start">▶ Chạy</button>`
@@ -1013,6 +1084,7 @@
     const selectedJar = state.jars.find((j) => j.id === els.sessJarId.value);
     const nextNum = state.sessions.length + 1;
     els.sessName.value = `${selectedJar ? selectedJar.midletName : 'Acc'} #${nextNum}`;
+    populateProxySelect(els.sessProxyId, '');
     els.sessOptPreset.value = 'eco';
     applyModalPreset('eco');
     els.sessionModal.classList.remove('hidden');
@@ -1021,6 +1093,83 @@
   function openJarModal() {
     els.jarModalError.classList.add('hidden');
     els.jarModal.classList.remove('hidden');
+  }
+
+  function openProxyModal() {
+    els.proxyModalError.classList.add('hidden');
+    renderProxyList();
+    els.proxyModal.classList.remove('hidden');
+  }
+
+  function renderProxyList() {
+    els.proxyList.innerHTML = '';
+    if (state.proxies.length === 0) {
+      els.proxyList.innerHTML = '<div class="muted small">Kho proxy đang trống. Hãy dán danh sách proxy ở trên rồi bấm "+ Thêm Proxy".</div>';
+      return;
+    }
+
+    for (const p of state.proxies) {
+      const card = document.createElement('div');
+      card.className = 'proxy-item';
+      const protoClass = p.type === 'http' ? 'proto-http' : (p.type === 'socks4' ? 'proto-socks4' : '');
+      const usageWarn = p.usedByCount > 2 ? 'warn' : '';
+      let checkHtml = '<span class="muted">Chưa kiểm tra</span>';
+      if (p.lastCheck) {
+        const c = p.lastCheck;
+        const ipTxt = c.exitIp ? `IP: <strong>${escapeHtml(c.exitIp)}</strong> (${c.latencyMs}ms)` : 'Không lấy được IP';
+        const portTxt = c.gamePortOk
+          ? `<span style="color:#4ade80">✅ Cổng 19128 OK (${c.gamePortMs}ms)</span>`
+          : `<span style="color:#f87171">❌ Chặn/Lỗi cổng 19128${c.error ? `: ${escapeHtml(c.error)}` : ''}</span>`;
+        checkHtml = `${ipTxt} · ${portTxt}`;
+      }
+
+      card.innerHTML = `
+        <div class="proxy-item-main">
+          <div class="proxy-item-top">
+            <span class="proto-badge ${protoClass}">${escapeHtml(p.type)}</span>
+            <strong>${escapeHtml(p.host)}:${p.port}</strong>
+            ${p.hasAuth ? '<span title="Có user/pass">🔒</span>' : ''}
+            ${p.label ? `<span class="muted small">#${escapeHtml(p.label)}</span>` : ''}
+            <span class="usage-badge ${usageWarn}">${p.usedByCount}/2 acc${p.activeByCount ? ` (${p.activeByCount} đang treo)` : ''}</span>
+          </div>
+          <div class="proxy-item-sub">${checkHtml}</div>
+        </div>
+        <div class="proxy-item-actions">
+          <button class="btn btn-sm btn-secondary" data-px-check="${p.id}">🔍 Test</button>
+          <button class="btn btn-sm btn-ghost danger-text" data-px-del="${p.id}" title="Xóa proxy">🗑</button>
+        </div>
+      `;
+
+      const btnCheck = card.querySelector('[data-px-check]');
+      btnCheck.addEventListener('click', async () => {
+        btnCheck.disabled = true;
+        btnCheck.textContent = '⏳...';
+        try {
+          await api(`/api/proxies/${p.id}/check`, { method: 'POST', body: '{}' });
+          await loadAllData();
+          renderProxyList();
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          btnCheck.disabled = false;
+          btnCheck.textContent = '🔍 Test';
+        }
+      });
+
+      card.querySelector('[data-px-del]').addEventListener('click', async () => {
+        if (!confirm(`Xóa proxy ${p.host}:${p.port}? (Các phiên đang gán proxy này sẽ chuyển về IP gốc)`)) return;
+        try {
+          await api(`/api/proxies/${p.id}`, { method: 'DELETE' });
+          toast('Đã xóa proxy');
+          await loadAllData();
+          renderProxyList();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+
+      els.proxyList.appendChild(card);
+    }
   }
 
   document.querySelectorAll('[data-close]').forEach((btn) => {
@@ -1035,6 +1184,51 @@
   els.btnOpenJarModal.addEventListener('click', openJarModal);
   els.btnNewJarMini.addEventListener('click', openJarModal);
   els.btnEmptyUploadJar.addEventListener('click', openJarModal);
+  els.btnOpenProxyModal.addEventListener('click', openProxyModal);
+
+  els.addProxyForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.proxyModalError.classList.add('hidden');
+    const text = els.proxyBulkInput.value.trim();
+    if (!text) return;
+    try {
+      const res = await api('/api/proxies', {
+        method: 'POST',
+        body: JSON.stringify({
+          text,
+          defaultType: els.proxyDefaultType.value,
+        }),
+      });
+      els.proxyBulkInput.value = '';
+      await loadAllData();
+      renderProxyList();
+      const warn = res.errors && res.errors.length ? ` (${res.errors.length} dòng lỗi)` : '';
+      toast(`Đã thêm ${res.added.length}, cập nhật ${res.updated.length} proxy${warn}`, 'success');
+      if (res.errors && res.errors.length) {
+        els.proxyModalError.textContent = res.errors.join(' | ');
+        els.proxyModalError.classList.remove('hidden');
+      }
+    } catch (err) {
+      els.proxyModalError.textContent = err.message;
+      els.proxyModalError.classList.remove('hidden');
+    }
+  });
+
+  els.btnCheckAllProxies.addEventListener('click', async () => {
+    els.btnCheckAllProxies.disabled = true;
+    els.btnCheckAllProxies.textContent = '⏳ Đang kiểm tra...';
+    try {
+      await api('/api/proxies/check-all', { method: 'POST', body: '{}' });
+      await loadAllData();
+      renderProxyList();
+      toast('Đã kiểm tra xong toàn bộ Proxy', 'success');
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      els.btnCheckAllProxies.disabled = false;
+      els.btnCheckAllProxies.textContent = '🔍 Kiểm tra tất cả';
+    }
+  });
 
   els.sessOptPreset.addEventListener('change', () => {
     applyModalPreset(els.sessOptPreset.value);
@@ -1061,6 +1255,7 @@
         body: JSON.stringify({
           name: els.sessName.value,
           jarId: els.sessJarId.value,
+          proxyId: els.sessProxyId.value || null,
           width: Number(els.sessWidth.value),
           height: Number(els.sessHeight.value),
           maxMemMb: Number(els.sessMaxMem.value),

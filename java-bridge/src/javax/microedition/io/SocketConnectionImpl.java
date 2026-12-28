@@ -5,7 +5,6 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketException;
 
@@ -64,19 +63,20 @@ public class SocketConnectionImpl implements SocketConnection {
 
         this.host = parsedHost;
         this.port = parsedPort;
-        this.socket = new Socket();
-
+        Socket connectedSocket = null;
         try {
-            this.socket.connect(new InetSocketAddress(this.host, this.port), CONNECT_TIMEOUT_MS);
-            this.socket.setTcpNoDelay(true);
-            this.socket.setKeepAlive(true);
+            connectedSocket = ProxyConfig.connectTcp(this.host, this.port, CONNECT_TIMEOUT_MS);
+            this.socket = connectedSocket;
             this.in = this.socket.getInputStream();
             this.out = this.socket.getOutputStream();
-            System.out.println("[WebJ2ME-Net] Socket connected: " + this.host + ":" + this.port);
+            String via = ProxyConfig.isEnabled() ? (" via " + ProxyConfig.describe()) : "";
+            System.out.println("[WebJ2ME-Net] Socket connected: " + this.host + ":" + this.port + via);
         } catch (IOException e) {
-            try {
-                this.socket.close();
-            } catch (IOException ignored) {
+            if (connectedSocket != null) {
+                try {
+                    connectedSocket.close();
+                } catch (IOException ignored) {
+                }
             }
             System.err.println("[WebJ2ME-Net] Socket connect failed (" + this.host + ":" + this.port + "): " + e.getMessage());
             throw e;

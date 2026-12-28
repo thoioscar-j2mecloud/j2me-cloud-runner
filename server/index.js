@@ -8,6 +8,7 @@ const multer = require('multer');
 const { WebSocketServer } = require('ws');
 
 const JarManager = require('./jarManager');
+const ProxyManager = require('./proxyManager');
 const SessionManager = require('./sessionManager');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -25,11 +26,13 @@ const AUTH_COOKIE_NAME = 'j2me_auth';
 fs.mkdirSync(UPLOAD_TMP_DIR, { recursive: true });
 
 const jarManager = new JarManager(DATA_DIR);
+const proxyManager = new ProxyManager(DATA_DIR);
 const sessionManager = new SessionManager({
   dataDir: DATA_DIR,
   javaBridgeBuild: JAVA_BRIDGE_BUILD,
   freej2meJar: FREEJ2ME_JAR,
   jarManager,
+  proxyManager,
 });
 
 function expectedToken() {
@@ -137,6 +140,7 @@ app.get('/api/health', (req, res) => {
     freej2meReady: fs.existsSync(FREEJ2ME_JAR),
     javaBridgeReady: fs.existsSync(path.join(JAVA_BRIDGE_BUILD, 'webj2me', 'WebRunner.class')),
     jarCount: jarManager.listJars().length,
+    proxyCount: proxyManager.listProxies().length,
     sessionCount: sessions.length,
     runningCount,
     totalSessionRssMb,
@@ -184,6 +188,53 @@ app.delete('/api/jars/:id', (req, res) => {
     return res.status(404).json({ error: 'Không tìm thấy file .jar' });
   }
   return res.json({ ok: true });
+});
+
+// Proxy routes
+app.get('/api/proxies', (req, res) => {
+  const sessions = sessionManager.listSessions();
+  res.json({ proxies: proxyManager.listProxies(sessions) });
+});
+
+app.post('/api/proxies', (req, res) => {
+  try {
+    const text = req.body && req.body.text;
+    const defaultType = (req.body && req.body.defaultType) || 'socks5';
+    const sessions = sessionManager.listSessions();
+    const result = proxyManager.addBulkProxies(text, defaultType, sessions);
+    return res.status(201).json(result);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/proxies/:id', (req, res) => {
+  const ok = proxyManager.deleteProxy(req.params.id);
+  if (!ok) {
+    return res.status(404).json({ error: 'Không tìm thấy proxy' });
+  }
+  sessionManager.clearProxyFromSessions(req.params.id);
+  return res.json({ ok: true });
+});
+
+app.post('/api/proxies/check-all', async (req, res) => {
+  try {
+    const sessions = sessionManager.listSessions();
+    const proxies = await proxyManager.checkAllProxies(req.body || {}, sessions);
+    return res.json({ proxies });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/proxies/:id/check', async (req, res) => {
+  try {
+    const sessions = sessionManager.listSessions();
+    const proxy = await proxyManager.checkProxy(req.params.id, req.body || {}, sessions);
+    return res.json({ proxy });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
 });
 
 // Session routes
