@@ -2,11 +2,12 @@ const fs = require('fs');
 const path = require('path');
 const net = require('net');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 
 const MAX_LOGS = 300;
 const PACKET_FRAME = 1;
 const PACKET_META = 2;
+const WS_BACKPRESSURE_BYTES = 128 * 1024;
 
 class SessionManager {
   constructor({ dataDir, javaBridgeBuild, freej2meJar, jarManager }) {
@@ -33,6 +34,11 @@ class SessionManager {
           this._sendRawCommand(rt, { t: 'snapshot' });
         }
       }
+    }, 10000);
+
+    this._samplingRss = false;
+    this.rssTimer = setInterval(() => {
+      this._sampleProcessMemory();
     }, 10000);
   }
 
@@ -74,6 +80,7 @@ class SessionManager {
         stoppingIntentional: false,
         restartTimer: null,
         lastExitCode: null,
+        rssMb: null,
       });
     }
     return this.runtimes.get(id);
@@ -91,11 +98,13 @@ class SessionManager {
     const uptimeMs = rt.status === 'running' && rt.startedAt ? Date.now() - rt.startedAt : 0;
     return {
       ...s,
+      wantedRunning: Boolean(s.wantedRunning),
       jarName: jar ? jar.midletName : '(JAR đã xóa)',
       jarFile: jar ? jar.originalName : '',
       jarIcon: jar ? jar.iconDataUrl : '',
       status: rt.status,
       pid: rt.pid,
+      rssMb: rt.rssMb,
       startedAt: rt.startedAt,
       uptimeMs,
       viewerCount: rt.viewers.size,
@@ -128,10 +137,11 @@ class SessionManager {
       jarId: jar.id,
       width: clampInt(opts.width, 96, 1080, 240),
       height: clampInt(opts.height, 96, 1920, 320),
-      activeFps: clampInt(opts.activeFps, 1, 60, 20),
-      idleFps: clampInt(opts.idleFps, 1, 60, 6),
-      maxMemMb: clampInt(opts.maxMemMb, 64, 1024, 192),
+      activeFps: clampInt(opts.activeFps, 1, 60, 24),
+      idleFps: clampInt(opts.idleFps, 1, 60, 4),
+      maxMemMb: clampInt(opts.maxMemMb, 64, 1024, 128),
       autoRestart: opts.autoRestart !== false,
+      wantedRunning: false,
       createdAt: new Date().toISOString(),
     };
 
@@ -209,6 +219,11 @@ class SessionManager {
       throw new Error('Chưa có freej2me.jar. Hãy chạy setup trước.');
     }
 
+    if (!s.wantedRunning) {
+      s.wantedRunning = true;
+      this._saveSessions();
+    }
+
     const rt = this._ensureRuntime(id);
     if (rt.restartTimer) {
       clearTimeout(rt.restartTimer);
@@ -221,6 +236,7 @@ class SessionManager {
     rt.status = 'starting';
     rt.stoppingIntentional = false;
     rt.lastExitCode = null;
+    rt.rssMb = null;
     rt.tcpBuf = Buffer.alloc(0);
     rt.stdoutRemainder = '';
     rt.stderrRemainder = '';
@@ -229,7 +245,13 @@ class SessionManager {
 
     const args = [
       '-Djava.awt.headless=true',
+      '-Xms24m',
       `-Xmx${s.maxMemMb}m`,
+      '-XX:+UseSerialGC',
+      '-XX:MaxMetaspaceSize=64m',
+      '-XX:ReservedCodeCacheSize=32m',
+      '-XX:MinHeapFreeRatio=10',
+      '-XX:MaxHeapFreeRatio=25',
       '-Dfile.encoding=UTF-8',
       '-cp',
       cp,
@@ -294,6 +316,7 @@ class SessionManager {
       rt.tcpSocket = null;
       rt.proc = null;
       rt.pid = null;
+      rt.rssMb = null;
       rt.status = 'stopped';
       this._broadcastJson(rt, { t: 'status', status: 'stopped', exitCode: code });
 
@@ -369,7 +392,7 @@ class SessionManager {
       rt.lastFrame = frameCopy;
       rt.lastFrameAt = Date.now();
       for (const ws of rt.viewers) {
-        if (ws.readyState === 1) {
+        if (ws.readyState === 1 && ws.bufferedAmount <= WS_BACKPRESSURE_BYTES) {
           ws.send(frameCopy, { binary: true });
         }
       }
@@ -389,9 +412,13 @@ class SessionManager {
     }
   }
 
-  async stopSession(id) {
+  async stopSession(id, { preserveWanted = false } = {}) {
     const rt = this.runtimes.get(id);
     const s = this.sessions.find((x) => x.id === id);
+    if (s && !preserveWanted && s.wantedRunning) {
+      s.wantedRunning = false;
+      this._saveSessions();
+    }
     if (!rt) {
       return s ? this._serializeSession(s) : null;
     }
@@ -404,6 +431,7 @@ class SessionManager {
     const proc = rt.proc;
     if (!proc) {
       rt.status = 'stopped';
+      rt.rssMb = null;
       return s ? this._serializeSession(s) : null;
     }
 
@@ -429,7 +457,99 @@ class SessionManager {
       }, 2500);
     });
 
+    rt.rssMb = null;
     return s ? this._serializeSession(s) : null;
+  }
+
+  async stopAllSessions() {
+    const active = this.sessions.filter((s) => {
+      const rt = this.runtimes.get(s.id);
+      return (rt && (rt.status === 'running' || rt.status === 'starting')) || s.wantedRunning;
+    });
+    await Promise.all(active.map((s) => this.stopSession(s.id, { preserveWanted: false })));
+    return this.listSessions();
+  }
+
+  async startAllSessions() {
+    const targets = this.sessions.filter((s) => {
+      const rt = this.runtimes.get(s.id);
+      return !rt || rt.status === 'stopped';
+    });
+    for (let i = 0; i < targets.length; i++) {
+      try {
+        await this.startSession(targets[i].id);
+      } catch (err) {
+        console.error(`[SessionManager] startAll failed for ${targets[i].id}:`, err.message);
+      }
+      if (i + 1 < targets.length) {
+        await new Promise((r) => setTimeout(r, 800));
+      }
+    }
+    return this.listSessions();
+  }
+
+  async resumeWantedSessions() {
+    const toResume = this.sessions.filter((s) => s.wantedRunning === true);
+    if (toResume.length === 0) return;
+    console.log(`[SessionManager] Auto-resuming ${toResume.length} session(s)...`);
+    for (let i = 0; i < toResume.length; i++) {
+      const s = toResume[i];
+      try {
+        await this.startSession(s.id);
+      } catch (err) {
+        console.error(`[SessionManager] Failed to auto-resume ${s.id}:`, err.message);
+      }
+      if (i + 1 < toResume.length) {
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+  }
+
+  _sampleProcessMemory() {
+    if (this._samplingRss) return;
+    const pidEntries = [];
+    for (const s of this.sessions) {
+      const rt = this.runtimes.get(s.id);
+      if (rt && (rt.status === 'running' || rt.status === 'starting') && rt.pid) {
+        pidEntries.push({ id: s.id, rt, pid: rt.pid });
+      }
+    }
+    if (pidEntries.length === 0) return;
+
+    if (process.platform === 'win32') {
+      this._samplingRss = true;
+      const filter = pidEntries.map((e) => `ProcessId=${e.pid}`).join(' OR ');
+      const cmd = `Get-CimInstance Win32_Process -Filter "${filter}" | Select-Object ProcessId,WorkingSetSize | ConvertTo-Json -Compress`;
+      execFile('powershell', ['-NoProfile', '-Command', cmd], { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+        this._samplingRss = false;
+        if (err || !stdout || !stdout.trim()) return;
+        try {
+          const parsed = JSON.parse(stdout.trim());
+          const rows = Array.isArray(parsed) ? parsed : [parsed];
+          const map = new Map();
+          for (const r of rows) {
+            if (r && r.ProcessId) {
+              map.set(Number(r.ProcessId), Math.round(Number(r.WorkingSetSize || 0) / (1024 * 1024)));
+            }
+          }
+          for (const e of pidEntries) {
+            if (map.has(e.pid)) {
+              e.rt.rssMb = map.get(e.pid);
+            }
+          }
+        } catch (_) {}
+      });
+    } else {
+      for (const e of pidEntries) {
+        try {
+          const statusTxt = fs.readFileSync(`/proc/${e.pid}/status`, 'utf8');
+          const m = statusTxt.match(/VmRSS:\s+(\d+)\s+kB/);
+          if (m) {
+            e.rt.rssMb = Math.round(Number(m[1]) / 1024);
+          }
+        } catch (_) {}
+      }
+    }
   }
 
   async restartSession(id) {
@@ -573,8 +693,9 @@ class SessionManager {
 
   async shutdownAll() {
     clearInterval(this.snapshotTimer);
+    clearInterval(this.rssTimer);
     const ids = Array.from(this.runtimes.keys());
-    await Promise.all(ids.map((id) => this.stopSession(id)));
+    await Promise.all(ids.map((id) => this.stopSession(id, { preserveWanted: true })));
   }
 }
 

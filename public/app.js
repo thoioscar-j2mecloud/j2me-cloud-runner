@@ -1,4 +1,11 @@
 (() => {
+  const OPT_PRESETS = {
+    eco: { width: 240, height: 320, maxMemMb: 128, activeFps: 24, idleFps: 4 },
+    balanced: { width: 240, height: 320, maxMemMb: 160, activeFps: 30, idleFps: 5 },
+    wide: { width: 240, height: 400, maxMemMb: 192, activeFps: 30, idleFps: 5 },
+    touch: { width: 360, height: 640, maxMemMb: 256, activeFps: 25, idleFps: 4 },
+  };
+
   const state = {
     jars: [],
     sessions: [],
@@ -16,6 +23,8 @@
     displayInfo: null,
     pointerDown: false,
     authRequired: false,
+    pendingFrameBlob: null,
+    isDecodingFrame: false,
   };
 
   const els = {
@@ -35,22 +44,31 @@
     btnNewJarMini: document.getElementById('btnNewJarMini'),
     btnEmptyUploadJar: document.getElementById('btnEmptyUploadJar'),
     btnEmptyCreateSession: document.getElementById('btnEmptyCreateSession'),
+    activeCountLabel: document.getElementById('activeCountLabel'),
+    btnStopAllSidebar: document.getElementById('btnStopAllSidebar'),
+    activeSessionList: document.getElementById('activeSessionList'),
     sessionList: document.getElementById('sessionList'),
     jarList: document.getElementById('jarList'),
     sidebarDropZone: document.getElementById('sidebarDropZone'),
     focusView: document.getElementById('focusView'),
     gridView: document.getElementById('gridView'),
     sessionGrid: document.getElementById('sessionGrid'),
+    btnGridStartAll: document.getElementById('btnGridStartAll'),
+    btnGridStopAll: document.getElementById('btnGridStopAll'),
     btnGridRefresh: document.getElementById('btnGridRefresh'),
     noSessionPlaceholder: document.getElementById('noSessionPlaceholder'),
     activeSessionStage: document.getElementById('activeSessionStage'),
     stageStatusBadge: document.getElementById('stageStatusBadge'),
     stageSessionName: document.getElementById('stageSessionName'),
     stageMetaBadge: document.getElementById('stageMetaBadge'),
+    afkNoticeBar: document.getElementById('afkNoticeBar'),
+    afkNoticeText: document.getElementById('afkNoticeText'),
+    telemetryPill: document.getElementById('telemetryPill'),
     btnStart: document.getElementById('btnStart'),
     btnStop: document.getElementById('btnStop'),
     btnRestart: document.getElementById('btnRestart'),
     btnPause: document.getElementById('btnPause'),
+    selectOptPreset: document.getElementById('selectOptPreset'),
     selectResolution: document.getElementById('selectResolution'),
     selectFpsProfile: document.getElementById('selectFpsProfile'),
     selectZoom: document.getElementById('selectZoom'),
@@ -79,6 +97,7 @@
     createSessionForm: document.getElementById('createSessionForm'),
     sessName: document.getElementById('sessName'),
     sessJarId: document.getElementById('sessJarId'),
+    sessOptPreset: document.getElementById('sessOptPreset'),
     sessResPreset: document.getElementById('sessResPreset'),
     customResRow: document.getElementById('customResRow'),
     sessWidth: document.getElementById('sessWidth'),
@@ -157,6 +176,16 @@
     return 'badge badge-stopped';
   }
 
+  function formatSessionRam(s, info) {
+    if (s.rssMb !== null && s.rssMb !== undefined) {
+      return `~${s.rssMb} MB RAM`;
+    }
+    if (info && info.heapUsedMb !== undefined) {
+      return `Heap ${info.heapUsedMb}/${info.heapMaxMb} MB`;
+    }
+    return `Max ${s.maxMemMb} MB`;
+  }
+
   async function init() {
     try {
       const auth = await api('/api/auth/status');
@@ -184,10 +213,7 @@
     state.jars = jarsData.jars || [];
     state.sessions = sessData.sessions || [];
 
-    if (health.lanUrls && health.lanUrls.length > 0) {
-      els.lanUrlPill.textContent = health.lanUrls[0];
-    }
-    els.serverStatsText.textContent = `RAM trống ${health.memory.freeMb} MB / ${health.memory.totalMb} MB`;
+    updateHealthHeader(health);
 
     if (state.selectedSessionId && !state.sessions.some((s) => s.id === state.selectedSessionId)) {
       state.selectedSessionId = null;
@@ -203,6 +229,14 @@
     }
   }
 
+  function updateHealthHeader(health) {
+    if (health.lanUrls && health.lanUrls.length > 0) {
+      els.lanUrlPill.textContent = health.lanUrls[0];
+    }
+    const rssPart = health.totalSessionRssMb ? ` · Acc ${health.totalSessionRssMb} MB` : '';
+    els.serverStatsText.textContent = `RAM trống ${health.memory.freeMb} MB / ${health.memory.totalMb} MB${rssPart}`;
+  }
+
   function startPolling() {
     setInterval(async () => {
       try {
@@ -211,7 +245,7 @@
           api('/api/sessions'),
         ]);
         state.sessions = sessData.sessions || [];
-        els.serverStatsText.textContent = `RAM trống ${health.memory.freeMb} MB / ${health.memory.totalMb} MB`;
+        updateHealthHeader(health);
         renderSidebar();
         updateStageHeader();
         if (state.view === 'grid') {
@@ -222,8 +256,39 @@
   }
 
   function renderSidebar() {
-    const runningCount = state.sessions.filter((s) => s.status === 'running' || s.status === 'starting').length;
-    els.afkCounterPill.textContent = `${runningCount} / ${state.sessions.length} acc đang treo`;
+    const activeSessions = state.sessions.filter((s) => s.status === 'running' || s.status === 'starting');
+    els.afkCounterPill.textContent = `${activeSessions.length} / ${state.sessions.length} acc đang treo`;
+    els.activeCountLabel.textContent = String(activeSessions.length);
+    els.btnStopAllSidebar.classList.toggle('hidden', activeSessions.length === 0);
+
+    els.activeSessionList.innerHTML = '';
+    if (activeSessions.length === 0) {
+      els.activeSessionList.innerHTML = '<div class="muted small">Không có phiên nào đang chạy.</div>';
+    } else {
+      for (const s of activeSessions) {
+        const row = document.createElement('div');
+        row.className = `active-row ${s.id === state.selectedSessionId ? 'active' : ''}`;
+        const ramStr = s.rssMb ? ` · ${s.rssMb}MB` : '';
+        row.innerHTML = `
+          <div class="active-row-info">
+            <span class="active-row-name">${escapeHtml(s.name)}</span>
+            <span class="active-row-sub">${formatUptime(s.uptimeMs)}${ramStr} · ${s.width}×${s.height}</span>
+          </div>
+          <button class="btn btn-xs btn-danger" data-close-active="${s.id}" title="Đóng phiên đang treo này">✕ Đóng</button>
+        `;
+        row.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-close-active]');
+          if (btn) {
+            e.stopPropagation();
+            handleQuickSessionAction('stop', btn.dataset.closeActive);
+            return;
+          }
+          selectSession(s.id);
+          setView('focus');
+        });
+        els.activeSessionList.appendChild(row);
+      }
+    }
 
     els.sessionList.innerHTML = '';
     if (state.sessions.length === 0) {
@@ -232,6 +297,7 @@
       for (const s of state.sessions) {
         const card = document.createElement('div');
         card.className = `list-card ${s.id === state.selectedSessionId ? 'active' : ''}`;
+        const ramTxt = s.status === 'running' && s.rssMb ? ` · ${s.rssMb}MB` : '';
         card.innerHTML = `
           <div class="card-top">
             <div class="card-title-row">
@@ -244,12 +310,12 @@
           </div>
           <div class="card-meta">
             <span>${escapeHtml(s.jarName)}</span>
-            <span>${s.status === 'running' ? formatUptime(s.uptimeMs) : `${s.width}×${s.height}`}</span>
+            <span>${s.status === 'running' ? `${formatUptime(s.uptimeMs)}${ramTxt}` : `${s.width}×${s.height} · ${s.maxMemMb}MB`}</span>
           </div>
           <div class="card-actions">
             ${s.status === 'stopped'
-              ? `<button class="btn btn-sm btn-success full-width" data-action="start" data-id="${s.id}">▶ Treo ngay</button>`
-              : `<button class="btn btn-sm btn-danger full-width" data-action="stop" data-id="${s.id}">■ Dừng</button>`}
+              ? `<button class="btn btn-sm btn-success full-width" data-action="start" data-id="${s.id}">▶ Chạy treo</button>`
+              : `<button class="btn btn-sm btn-danger full-width" data-action="stop" data-id="${s.id}">✕ Đóng phiên đang treo</button>`}
           </div>
         `;
         card.addEventListener('click', (e) => {
@@ -306,7 +372,7 @@
         toast('Đang khởi động phiên treo...', 'success');
       } else if (action === 'stop') {
         await api(`/api/sessions/${id}/stop`, { method: 'POST' });
-        toast('Đã dừng phiên treo');
+        toast('Đã đóng phiên đang treo');
       }
       await loadAllData();
       if (id === state.selectedSessionId) {
@@ -317,8 +383,29 @@
     }
   }
 
+  async function stopAllSessionsAction() {
+    try {
+      await api('/api/sessions/stop-all', { method: 'POST' });
+      toast('Đã đóng toàn bộ các phiên đang treo');
+      await loadAllData();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  async function startAllSessionsAction() {
+    try {
+      await api('/api/sessions/start-all', { method: 'POST' });
+      toast('Đang khởi chạy tất cả các phiên...', 'success');
+      await loadAllData();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
   function selectSession(id) {
     state.selectedSessionId = id;
+    state.displayInfo = null;
     if (id) {
       localStorage.setItem('j2me_selected_session', id);
     } else {
@@ -367,6 +454,19 @@
     els.btnStart.classList.toggle('hidden', !isStopped);
     els.btnStop.classList.toggle('hidden', isStopped);
 
+    els.afkNoticeText.textContent = `✓ Đóng tab trình duyệt game vẫn treo ngầm 24/7 (tự hạ xuống ${s.idleFps} FPS khi không xem)`;
+
+    const info = state.displayInfo || s.displayInfo;
+    const ramLabel = formatSessionRam(s, info);
+    if (s.status === 'running' && info) {
+      const rFps = info.realFps !== undefined ? info.realFps : '--';
+      const sFps = info.sentFps !== undefined ? info.sentFps : '--';
+      const encMs = info.encodeUs !== undefined ? `${(info.encodeUs / 1000).toFixed(1)}ms` : '--';
+      els.telemetryPill.textContent = `${ramLabel} · Game ${rFps} FPS · Stream ${sFps} FPS · PNG ${encMs}`;
+    } else {
+      els.telemetryPill.textContent = `${ramLabel} · ${isStopped ? 'Chưa chạy' : 'Đang khởi động'}`;
+    }
+
     const resKey = `${s.width}x${s.height}`;
     if (Array.from(els.selectResolution.options).some((o) => o.value === resKey)) {
       els.selectResolution.value = resKey;
@@ -378,7 +478,7 @@
     els.chkAutoRestart.checked = Boolean(s.autoRestart);
 
     if (isStopped) {
-      els.canvasOverlayMsg.textContent = 'Phiên đang dừng — Bấm "▶ Chạy" để khởi động';
+      els.canvasOverlayMsg.textContent = 'Phiên đang dừng — Bấm "▶ Chạy treo" để khởi động';
       els.canvasOverlayMsg.classList.remove('hidden');
     } else if (s.status === 'starting') {
       els.canvasOverlayMsg.textContent = 'Đang khởi động máy ảo J2ME...';
@@ -400,7 +500,7 @@
     let scale = 1.5;
     if (state.zoom === 'auto') {
       const availW = Math.max(240, window.innerWidth - (window.innerWidth > 900 ? 640 : 48));
-      const availH = Math.max(280, window.innerHeight - 300);
+      const availH = Math.max(280, window.innerHeight - 320);
       scale = Math.min(2.2, Math.max(1, Math.min(availW / w, availH / h)));
     } else {
       scale = Number(state.zoom) || 1.5;
@@ -409,7 +509,53 @@
     els.gameCanvas.style.height = `${Math.round(h * scale)}px`;
   }
 
+  function scheduleLatestFrameRender() {
+    if (state.isDecodingFrame || !state.pendingFrameBlob) return;
+    state.isDecodingFrame = true;
+    const blob = state.pendingFrameBlob;
+    state.pendingFrameBlob = null;
+
+    const finish = () => {
+      state.isDecodingFrame = false;
+      if (state.pendingFrameBlob) {
+        scheduleLatestFrameRender();
+      }
+    };
+
+    if (typeof createImageBitmap === 'function') {
+      createImageBitmap(blob).then((bmp) => {
+        requestAnimationFrame(() => {
+          if (bmp.width !== state.nativeWidth || bmp.height !== state.nativeHeight) {
+            applyCanvasDimensions(bmp.width, bmp.height);
+          }
+          ctx.drawImage(bmp, 0, 0);
+          bmp.close();
+          finish();
+        });
+      }).catch(finish);
+    } else {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        requestAnimationFrame(() => {
+          if (img.width !== state.nativeWidth || img.height !== state.nativeHeight) {
+            applyCanvasDimensions(img.width, img.height);
+          }
+          ctx.drawImage(img, 0, 0);
+          URL.revokeObjectURL(url);
+          finish();
+        });
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        finish();
+      };
+      img.src = url;
+    }
+  }
+
   function disconnectWebSocket() {
+    state.pendingFrameBlob = null;
     if (state.ws) {
       try { state.ws.close(); } catch (_) {}
       state.ws = null;
@@ -429,33 +575,13 @@
     state.ws = ws;
     state.wsSessionId = sessionId;
 
-    ws.onmessage = async (event) => {
+    ws.onmessage = (event) => {
       if (state.ws !== ws) return;
 
       if (event.data instanceof ArrayBuffer) {
         els.canvasOverlayMsg.classList.add('hidden');
-        const blob = new Blob([event.data], { type: 'image/png' });
-        try {
-          if (typeof createImageBitmap === 'function') {
-            const bmp = await createImageBitmap(blob);
-            if (bmp.width !== state.nativeWidth || bmp.height !== state.nativeHeight) {
-              applyCanvasDimensions(bmp.width, bmp.height);
-            }
-            ctx.drawImage(bmp, 0, 0);
-            bmp.close();
-          } else {
-            const url = URL.createObjectURL(blob);
-            const img = new Image();
-            img.onload = () => {
-              if (img.width !== state.nativeWidth || img.height !== state.nativeHeight) {
-                applyCanvasDimensions(img.width, img.height);
-              }
-              ctx.drawImage(img, 0, 0);
-              URL.revokeObjectURL(url);
-            };
-            img.src = url;
-          }
-        } catch (_) {}
+        state.pendingFrameBlob = new Blob([event.data], { type: 'image/png' });
+        scheduleLatestFrameRender();
         return;
       }
 
@@ -649,6 +775,10 @@
   });
 
   // Toolbar bindings
+  els.btnStopAllSidebar.addEventListener('click', stopAllSessionsAction);
+  els.btnGridStopAll.addEventListener('click', stopAllSessionsAction);
+  els.btnGridStartAll.addEventListener('click', startAllSessionsAction);
+
   els.btnStart.addEventListener('click', () => {
     const s = getSelectedSession();
     if (s) handleQuickSessionAction('start', s.id);
@@ -673,6 +803,33 @@
     const paused = Boolean(state.displayInfo && state.displayInfo.paused);
     sendWs({ t: 'pause', paused: !paused });
   });
+
+  els.selectOptPreset.addEventListener('change', async () => {
+    const key = els.selectOptPreset.value;
+    const preset = OPT_PRESETS[key];
+    els.selectOptPreset.value = '';
+    const s = getSelectedSession();
+    if (!preset || !s) return;
+
+    const ramChanged = preset.maxMemMb !== s.maxMemMb;
+    try {
+      await api(`/api/sessions/${s.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(preset),
+      });
+      applyCanvasDimensions(preset.width, preset.height);
+      await loadAllData();
+      toast(
+        ramChanged && s.status !== 'stopped'
+          ? `Đã áp dụng ${preset.width}×${preset.height} · ${preset.activeFps}/${preset.idleFps} FPS (bấm Khởi động lại để áp dụng RAM ${preset.maxMemMb}MB)`
+          : `Đã áp dụng preset: ${preset.width}×${preset.height} · ${preset.maxMemMb}MB · ${preset.activeFps}/${preset.idleFps} FPS`,
+        'success'
+      );
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
   els.selectResolution.addEventListener('change', () => {
     const [w, h] = els.selectResolution.value.split('x').map(Number);
     sendWs({ t: 'resize', w, h });
@@ -779,6 +936,7 @@
     for (const s of state.sessions) {
       const card = document.createElement('div');
       card.className = 'grid-card';
+      const ramStr = s.rssMb ? `${s.rssMb}MB` : `${s.maxMemMb}MB`;
       card.innerHTML = `
         <div class="grid-thumb-box">
           ${s.hasFrame
@@ -792,12 +950,12 @@
           </div>
           <div class="card-meta">
             <span>${escapeHtml(s.jarName)}</span>
-            <span>${s.status === 'running' ? formatUptime(s.uptimeMs) : `${s.width}×${s.height}`}</span>
+            <span>${s.status === 'running' ? `${formatUptime(s.uptimeMs)} · ${ramStr}` : `${s.width}×${s.height} · ${s.maxMemMb}MB`}</span>
           </div>
           <div class="card-actions">
             ${s.status === 'stopped'
               ? `<button class="btn btn-sm btn-success" style="flex:1" data-grid-act="start">▶ Chạy</button>`
-              : `<button class="btn btn-sm btn-danger" style="flex:1" data-grid-act="stop">■ Dừng</button>`}
+              : `<button class="btn btn-sm btn-danger" style="flex:1" data-grid-act="stop">✕ Đóng phiên</button>`}
             <button class="btn btn-sm btn-secondary" data-grid-act="open">Điều khiển</button>
           </div>
         </div>
@@ -820,6 +978,21 @@
   }
 
   // Modals
+  function applyModalPreset(key) {
+    const p = OPT_PRESETS[key];
+    if (!p) return;
+    els.sessWidth.value = p.width;
+    els.sessHeight.value = p.height;
+    els.sessMaxMem.value = p.maxMemMb;
+    els.sessActiveFps.value = p.activeFps;
+    els.sessIdleFps.value = p.idleFps;
+    const resKey = `${p.width}x${p.height}`;
+    if (Array.from(els.sessResPreset.options).some((o) => o.value === resKey)) {
+      els.sessResPreset.value = resKey;
+      els.customResRow.classList.add('hidden');
+    }
+  }
+
   function openSessionModal(preselectJarId = null) {
     els.sessionModalError.classList.add('hidden');
     els.sessJarId.innerHTML = '';
@@ -840,6 +1013,8 @@
     const selectedJar = state.jars.find((j) => j.id === els.sessJarId.value);
     const nextNum = state.sessions.length + 1;
     els.sessName.value = `${selectedJar ? selectedJar.midletName : 'Acc'} #${nextNum}`;
+    els.sessOptPreset.value = 'eco';
+    applyModalPreset('eco');
     els.sessionModal.classList.remove('hidden');
   }
 
@@ -860,6 +1035,10 @@
   els.btnOpenJarModal.addEventListener('click', openJarModal);
   els.btnNewJarMini.addEventListener('click', openJarModal);
   els.btnEmptyUploadJar.addEventListener('click', openJarModal);
+
+  els.sessOptPreset.addEventListener('change', () => {
+    applyModalPreset(els.sessOptPreset.value);
+  });
 
   els.sessResPreset.addEventListener('change', () => {
     const val = els.sessResPreset.value;
@@ -1010,8 +1189,8 @@
   function escapeHtml(str) {
     return String(str || '')
       .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
+      .replace(/</g, '&lt;')
       .replace(/"/g, '&quot;');
   }
 

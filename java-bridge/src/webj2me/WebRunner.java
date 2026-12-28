@@ -1,9 +1,7 @@
 package webj2me;
 
-import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.BufferedReader;
-import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -12,15 +10,14 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
-import javax.imageio.ImageIO;
 import javax.microedition.lcdui.Display;
 import javax.microedition.lcdui.Displayable;
 import javax.microedition.lcdui.LcduiTextHelper;
@@ -35,8 +32,8 @@ public class WebRunner {
 
     private volatile int width = 240;
     private volatile int height = 320;
-    private volatile int activeFps = 20;
-    private volatile int idleFps = 6;
+    private volatile int activeFps = 24;
+    private volatile int idleFps = 4;
     private volatile int viewerCount = 0;
 
     private final AtomicBoolean dirty = new AtomicBoolean(true);
@@ -44,6 +41,11 @@ public class WebRunner {
     private final AtomicBoolean running = new AtomicBoolean(true);
     private final AtomicLong paintCount = new AtomicLong(0);
 
+    private volatile int realFps = 0;
+    private volatile int sentFps = 0;
+    private volatile long lastEncodeUs = 0;
+
+    private final Object frameLock = new Object();
     private final Object socketWriteLock = new Object();
     private volatile Socket clientSocket;
     private volatile DataOutputStream clientOut;
@@ -139,8 +141,8 @@ public class WebRunner {
         Mobile.getPlatform().setPainter(new Runnable() {
             @Override
             public void run() {
-                dirty.set(true);
                 paintCount.incrementAndGet();
+                markDirty();
             }
         });
 
@@ -210,8 +212,8 @@ public class WebRunner {
                 Socket sock = serverSocket.accept();
                 sock.setTcpNoDelay(true);
                 setClientSocket(sock);
-                dirty.set(true);
-                snapshotRequested.set(true);
+                markDirty();
+                requestSnapshot();
                 readCommands(sock);
             } catch (IOException e) {
                 if (running.get()) {
@@ -268,63 +270,144 @@ public class WebRunner {
         }
     }
 
+    private void markDirty() {
+        dirty.set(true);
+        synchronized (frameLock) {
+            frameLock.notifyAll();
+        }
+    }
+
+    private void requestSnapshot() {
+        snapshotRequested.set(true);
+        synchronized (frameLock) {
+            frameLock.notifyAll();
+        }
+    }
+
     private void frameLoop() {
-        BufferedImage copyBuf = null;
+        final FastPngEncoder pngEncoder = new FastPngEncoder();
+        int[] workPixels = null;
+        int[] prevPixels = null;
+        int lastEncodedW = 0;
+        int lastEncodedH = 0;
+
         String lastMetaJson = "";
         long lastMetaSentAt = 0L;
-        ByteArrayOutputStream pngBaos = new ByteArrayOutputStream(32768);
+        long lastFrameSentAt = 0L;
+        long windowStartMs = System.currentTimeMillis();
+        long lastPaintCount = paintCount.get();
+        long sentInWindow = 0L;
 
         while (running.get()) {
             try {
                 boolean hasClient = clientOut != null;
                 if (!hasClient) {
-                    Thread.sleep(100);
+                    synchronized (frameLock) {
+                        frameLock.wait(100);
+                    }
                     continue;
                 }
 
-                boolean needSnapshot = snapshotRequested.getAndSet(false);
+                long now = System.currentTimeMillis();
+                long windowElapsed = now - windowStartMs;
+                if (windowElapsed >= 1000L) {
+                    long curPaints = paintCount.get();
+                    realFps = (int) Math.round(((curPaints - lastPaintCount) * 1000.0) / windowElapsed);
+                    sentFps = (int) Math.round((sentInWindow * 1000.0) / windowElapsed);
+                    lastPaintCount = curPaints;
+                    sentInWindow = 0L;
+                    windowStartMs = now;
+                }
+
                 boolean hasViewers = viewerCount > 0;
+                boolean needSnapshot = snapshotRequested.getAndSet(false);
+                long minGapMs = Math.max(16L, 1000L / Math.max(1, activeFps));
+                long sinceLastFrame = now - lastFrameSentAt;
                 boolean isDirty = dirty.getAndSet(false);
+
+                if (hasViewers && isDirty && sinceLastFrame < minGapMs && !needSnapshot) {
+                    dirty.set(true);
+                    isDirty = false;
+                }
 
                 if ((hasViewers && isDirty) || needSnapshot) {
                     MobilePlatform platform = Mobile.getPlatform();
                     PlatformImage front = platform != null ? platform.getLcdFrontbuffer() : null;
+                    int cw = 0;
+                    int ch = 0;
+                    boolean copied = false;
+
                     if (front != null) {
-                        BufferedImage srcCanvas;
                         synchronized (front) {
-                            srcCanvas = front.getCanvas();
+                            BufferedImage srcCanvas = front.getCanvas();
                             if (srcCanvas != null) {
-                                int cw = srcCanvas.getWidth();
-                                int ch = srcCanvas.getHeight();
-                                if (copyBuf == null || copyBuf.getWidth() != cw || copyBuf.getHeight() != ch) {
-                                    copyBuf = new BufferedImage(cw, ch, BufferedImage.TYPE_INT_RGB);
+                                cw = srcCanvas.getWidth();
+                                ch = srcCanvas.getHeight();
+                                int pixelCount = cw * ch;
+                                if (workPixels == null || workPixels.length != pixelCount) {
+                                    workPixels = new int[pixelCount];
                                 }
-                                Graphics2D g = copyBuf.createGraphics();
-                                g.drawImage(srcCanvas, 0, 0, null);
-                                g.dispose();
+                                int[] rawBuf = front.getDataBuffer();
+                                if (rawBuf != null && rawBuf.length >= pixelCount) {
+                                    System.arraycopy(rawBuf, 0, workPixels, 0, pixelCount);
+                                } else {
+                                    srcCanvas.getRGB(0, 0, cw, ch, workPixels, 0, cw);
+                                }
+                                copied = true;
                             }
                         }
+                    }
 
-                        if (copyBuf != null) {
-                            pngBaos.reset();
-                            ImageIO.write(copyBuf, "png", pngBaos);
-                            sendPacket(PACKET_FRAME, pngBaos.toByteArray());
+                    if (copied && cw > 0 && ch > 0) {
+                        int pixelCount = cw * ch;
+                        boolean changed = needSnapshot
+                            || prevPixels == null
+                            || prevPixels.length != pixelCount
+                            || lastEncodedW != cw
+                            || lastEncodedH != ch
+                            || !Arrays.equals(prevPixels, workPixels);
+
+                        if (changed) {
+                            if (prevPixels == null || prevPixels.length != pixelCount) {
+                                prevPixels = new int[pixelCount];
+                            }
+                            System.arraycopy(workPixels, 0, prevPixels, 0, pixelCount);
+                            lastEncodedW = cw;
+                            lastEncodedH = ch;
+
+                            long t0 = System.nanoTime();
+                            byte[] pngBytes = pngEncoder.encodeRgb(workPixels, cw, ch);
+                            lastEncodeUs = (System.nanoTime() - t0) / 1000L;
+
+                            sendPacket(PACKET_FRAME, pngBytes);
+                            lastFrameSentAt = System.currentTimeMillis();
+                            sentInWindow++;
                         }
                     }
                 }
 
-                long now = System.currentTimeMillis();
-                if (now - lastMetaSentAt >= 1200) {
+                now = System.currentTimeMillis();
+                if (now - lastMetaSentAt >= 1000L) {
                     String metaJson = buildMetaJson();
-                    if (!metaJson.equals(lastMetaJson) || now - lastMetaSentAt >= 3000) {
+                    if (!metaJson.equals(lastMetaJson) || now - lastMetaSentAt >= 2000L) {
                         lastMetaJson = metaJson;
                         lastMetaSentAt = now;
                         sendPacket(PACKET_META, metaJson.getBytes(StandardCharsets.UTF_8));
                     }
                 }
 
-                int sleepMs = hasViewers ? Math.max(16, 1000 / Math.max(1, activeFps)) : 120;
-                Thread.sleep(sleepMs);
+                long waitMs = hasViewers ? minGapMs : 250L;
+                if (hasViewers && dirty.get()) {
+                    long rem = minGapMs - (System.currentTimeMillis() - lastFrameSentAt);
+                    waitMs = Math.max(4L, Math.min(waitMs, rem));
+                }
+                synchronized (frameLock) {
+                    if (!snapshotRequested.get() && (!hasViewers || !dirty.get())) {
+                        frameLock.wait(waitMs);
+                    } else if (hasViewers && dirty.get()) {
+                        frameLock.wait(waitMs);
+                    }
+                }
             } catch (InterruptedException e) {
                 break;
             } catch (Throwable t) {
@@ -342,12 +425,20 @@ public class WebRunner {
         Displayable current = disp != null ? disp.getCurrent() : null;
         String displayInfo = LcduiTextHelper.getDisplayInfoJson(current);
         int currentFps = viewerCount > 0 ? activeFps : idleFps;
+        Runtime rt = Runtime.getRuntime();
+        long heapUsedMb = Math.round((rt.totalMemory() - rt.freeMemory()) / (1024.0 * 1024.0));
+        long heapMaxMb = Math.round(rt.maxMemory() / (1024.0 * 1024.0));
         // Inject runtime stats into JSON object produced by LcduiTextHelper
         if (displayInfo.endsWith("}")) {
             displayInfo = displayInfo.substring(0, displayInfo.length() - 1)
                 + ",\"w\":" + width
                 + ",\"h\":" + height
                 + ",\"fps\":" + currentFps
+                + ",\"realFps\":" + realFps
+                + ",\"sentFps\":" + sentFps
+                + ",\"heapUsedMb\":" + heapUsedMb
+                + ",\"heapMaxMb\":" + heapMaxMb
+                + ",\"encodeUs\":" + lastEncodeUs
                 + ",\"paused\":" + Mobile.isPaused
                 + ",\"terminated\":" + MobilePlatform.appTerminated
                 + ",\"viewerCount\":" + viewerCount
@@ -401,7 +492,7 @@ public class WebRunner {
                 } else {
                     MobilePlatform.keyReleased(code);
                 }
-                dirty.set(true);
+                markDirty();
             }
         } else if ("keyTap".equals(t)) {
             final int code = getInt(cmd, "code", 0);
@@ -410,7 +501,7 @@ public class WebRunner {
                     MobilePlatform.keyPressed(code);
                     sleepQuiet(35);
                     MobilePlatform.keyReleased(code);
-                    dirty.set(true);
+                    markDirty();
                 });
             }
         } else if ("ptr".equals(t)) {
@@ -424,7 +515,7 @@ public class WebRunner {
             } else if ("up".equals(act)) {
                 MobilePlatform.pointerReleased(x, y);
             }
-            dirty.set(true);
+            markDirty();
         } else if ("text".equals(t)) {
             final String value = getStr(cmd, "value", "");
             final boolean submit = getBool(cmd, "submit", false);
@@ -437,7 +528,7 @@ public class WebRunner {
                 MobilePlatform.keyPressed(keyCode);
                 sleepQuiet(35);
                 MobilePlatform.keyReleased(keyCode);
-                dirty.set(true);
+                markDirty();
                 emitMetaNow();
             });
         } else if ("viewers".equals(t)) {
@@ -445,12 +536,12 @@ public class WebRunner {
             this.viewerCount = count;
             applyTargetFps();
             if (count > 0) {
-                dirty.set(true);
-                snapshotRequested.set(true);
+                markDirty();
+                requestSnapshot();
             }
             emitMetaNow();
         } else if ("snapshot".equals(t)) {
-            snapshotRequested.set(true);
+            requestSnapshot();
         } else if ("fps".equals(t)) {
             if (cmd.containsKey("active")) {
                 this.activeFps = Math.max(1, Math.min(60, getInt(cmd, "active", activeFps)));
@@ -464,8 +555,8 @@ public class WebRunner {
             boolean wantPaused = getBool(cmd, "paused", !Mobile.isPaused);
             if (wantPaused != Mobile.isPaused) {
                 MobilePlatform.pauseResumeApp();
-                dirty.set(true);
-                snapshotRequested.set(true);
+                markDirty();
+                requestSnapshot();
                 emitMetaNow();
             }
         } else if ("resize".equals(t)) {
@@ -476,12 +567,15 @@ public class WebRunner {
                 height = nh;
                 applyConfigSettings(viewerCount > 0 ? activeFps : idleFps);
                 Mobile.getPlatform().resizeLCD(nw, nh);
-                dirty.set(true);
-                snapshotRequested.set(true);
+                markDirty();
+                requestSnapshot();
                 emitMetaNow();
             }
         } else if ("quit".equals(t)) {
             running.set(false);
+            synchronized (frameLock) {
+                frameLock.notifyAll();
+            }
             System.exit(0);
         }
     }
@@ -507,8 +601,8 @@ public class WebRunner {
             }
 
             if (handled.get()) {
-                dirty.set(true);
-                snapshotRequested.set(true);
+                markDirty();
+                requestSnapshot();
                 emitMetaNow();
                 return;
             }
@@ -532,7 +626,7 @@ public class WebRunner {
                 sleepQuiet(35);
                 MobilePlatform.keyReleased(-5);
             }
-            dirty.set(true);
+            markDirty();
         });
     }
 

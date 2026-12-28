@@ -14,69 +14,81 @@
 ---
 # Hướng dẫn Tiếng Việt — Treo Game JAR trên Web 24/7
 
-Chạy các file game Java ME (`.jar` như các ứng dụng và game Java ME cổ điển) trực tiếp trên máy chủ ở chế độ **Headless JVM** (dựa trên FreeJ2ME-Plus v1.53 + cầu nối TCP Socket/HTTP thật) và điều khiển, treo nhiều tài khoản song song qua giao diện Web trên máy tính hoặc điện thoại.
+Chạy các file game Java ME (`.jar` như các ứng dụng và game Java ME cổ điển) trực tiếp trên máy chủ ở chế độ **Headless JVM** (dựa trên FreeJ2ME-Plus v1.53 + cầu nối TCP Socket/HTTP thật + bộ mã hóa `FastPngEncoder` không cấp phát rác) và điều khiển, treo nhiều tài khoản song song qua giao diện Web trên máy tính hoặc điện thoại.
 
 ## Tính năng chính
-- **Treo 24/7 thực sự trên Server**: Đóng tab trình duyệt hoặc tắt điện thoại game vẫn chạy ngầm trên máy chủ / VPS.
-- **Mạng TCP Socket & HTTP thật**: Ghi đè lớp `javax.microedition.io.Connector`, `SocketConnectionImpl`, `HttpConnectionImpl` để game online kết nối trực tiếp server game.
-- **Treo nhiều Acc độc lập**: Mỗi phiên chạy trên 1 tiến trình JVM riêng với thư mục làm việc `data/sessions/<sessionId>/` riêng — tách biệt hoàn toàn dữ liệu đăng nhập (`rms/`), cài đặt mod, cấu hình màn hình.
-- **Tiết kiệm CPU khi treo ngầm (AFK)**: Khi không có ai mở tab xem (`0 viewer`), tự giảm FPS xuống mức `idleFps` (mặc định 6 FPS) và ngừng nén ảnh PNG. Khi mở web xem lại, tự tăng lên `activeFps` (mặc định 20 FPS).
-- **Điều khiển đầy đủ**: Chuột/chạm cảm ứng lên màn hình game, bàn phím máy tính, bàn phím ảo J2ME (`Soft Trái/Phải`, `D-Pad`, `0-9`, `*`, `#`), và **thanh gửi chữ tiếng Việt** cho cả `TextBox`/`Form`/`TextField` lẫn `Canvas`.
-- **Quản lý kho `.JAR` & Lưới nhiều acc**: Hỗ trợ kéo-thả upload `.jar`, import file `.jar` có sẵn trên máy chủ, xem lưới nhiều acc cùng lúc, tự động khởi động lại (`Auto-Restart`) nếu game crash.
+- **Treo 24/7 thực sự trên Server / Windows 365**: Đóng tab trình duyệt hoặc tắt điện thoại, ngắt kết nối RDP thì game vẫn chạy ngầm bình thường.
+- **Tự động khôi phục phiên treo (`Auto-Resume`)**: Mỗi phiên đang chạy được lưu trạng thái `wantedRunning`. Nếu Windows 365 khởi động lại và server tự mở lại, toàn bộ các acc đang treo trước đó sẽ tự chạy lại lần lượt.
+- **Đóng phiên đang treo nhanh chóng**: Có bảng **"🟢 Đang treo"** riêng trên sidebar, nút **"✕ Đóng phiên đang treo"** trong màn điều khiển/thẻ lưới, và **"■ Đóng tất cả"** khi cần giải phóng RAM ngay.
+- **Tối ưu RAM & Độ mượt tối đa**:
+  - JVM dùng `-Xms24m -XX:+UseSerialGC -XX:MaxMetaspaceSize=64m -XX:ReservedCodeCacheSize=32m -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=25` giảm đáng kể RAM mỗi acc.
+  - Bộ mã hóa `FastPngEncoder` trực tiếp trên buffer RGB + so sánh pixel (`Arrays.equals`) bỏ qua frame tĩnh + thức dậy ngay khi game vẽ frame mới (`wait/notifyAll`).
+  - Khi không có ai mở tab xem (`0 viewer`), tự hạ về `idleFps` (mặc định `4 FPS`) và ngừng encode PNG.
+- **Mạng TCP Socket & HTTP thật**: Ghi đè `javax.microedition.io.Connector`, `SocketConnectionImpl`, `HttpConnectionImpl` để game online kết nối trực tiếp server game.
+- **Treo nhiều Acc độc lập**: Mỗi phiên chạy trên 1 tiến trình JVM riêng với thư mục `data/sessions/<sessionId>/` riêng — tách biệt hoàn toàn dữ liệu đăng nhập (`rms/`) và cài đặt.
 
 ---
 
-## 1. Cài đặt & chạy nhanh trên Windows
+## 1. Cấu hình tối ưu đề xuất (RAM + Độ phân giải + FPS)
+
+| Cấu hình máy / Win365 | Preset gợi ý | Độ phân giải | RAM `-Xmx` | Active / Idle FPS | Số acc treo ổn định |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **Win365 2 vCPU / 4 GB RAM** | **Siêu nhẹ** *(Mặc định)* | `240×320` | `128 MB` | `24 / 4 FPS` | **6 – 10 acc** |
+| **Win365 4 vCPU / 8 GB RAM** | **Mượt chuẩn** | `240×320` | `160 MB` | `30 / 5 FPS` | **12 – 18 acc** |
+| **Win365 4 vCPU / 16 GB RAM** | **Rộng mượt / Cảm ứng** | `240×400` / `360×640` | `192–256 MB` | `30 / 5 FPS` | **20+ acc** |
+
+> **Mẹo mượt nhất cho Avatar / game J2ME:** `240×320` + `24–30 FPS` khi xem + `4 FPS` khi treo ngầm là cân bằng tốt nhất (vừa nét, vừa tốn ít CPU hơn gấp ~2.6 lần so với `360×640`).
+
+---
+
+## 2. Hướng dẫn chạy 24/7 trên Windows 365 Cloud PC
 
 Yêu cầu: **Java 17/21+** (`java`, `javac`) và **Node.js 18+**.
 
+### Bước 1: Cài đặt lần đầu
 ```powershell
 cd /app
 powershell -ExecutionPolicy Bypass -File scripts/setup.ps1
-npm start
 ```
 
-Mở trình duyệt tại:
-- Trên máy hiện tại: `http://localhost:3080`
-- Trên điện thoại cùng Wi-Fi / LAN: dùng địa chỉ `LAN URL` hiển thị trên giao diện hoặc terminal (ví dụ `http://192.168.x.x:3080`).
+### Bước 2: Chạy ngầm không cần giữ cửa sổ PowerShell (khuyên dùng trên Win365)
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/start-background.ps1 -Port 3080 -Password "mat_khau_cua_ban"
+```
+- Sau khi chạy xong, bạn có thể **đóng PowerShell**, **đóng tab trình duyệt**, thậm chí **ngắt kết nối Remote Desktop (Windows 365)** — web và mọi phiên game vẫn tiếp tục chạy ngầm.
+- Để dừng hẳn server nền:
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/stop-background.ps1
+```
 
-### Bật mật khẩu bảo vệ Web (tùy chọn)
+### Bước 3: Tự khởi động Web & tự treo lại Acc khi Windows 365 Reboot
+Chạy PowerShell (tốt nhất là **Run as Administrator** để tự chạy ngay cả trước khi đăng nhập RDP):
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install-win365-autostart.ps1 -Port 3080 -Password "mat_khau_cua_ban"
+```
+*(Để gỡ bỏ tự khởi động: chạy `scripts/uninstall-win365-autostart.ps1`.)*
+
+### Bước 4: Điều khiển từ điện thoại / máy khác qua Internet
+Khi dùng trên Windows 365 và muốn mở Web từ điện thoại ở ngoài:
+```powershell
+cloudflared tunnel --url http://localhost:3080
+```
+*(Luôn đặt `-Password` / `WEB_PASSWORD` khi mở link ra Internet.)*
+
+---
+
+## 3. Chạy trực tiếp hoặc đưa lên VPS Linux bằng Docker
+
+### Chạy trực tiếp trên Windows (cửa sổ thường)
 ```powershell
 $env:WEB_PASSWORD="mat_khau_cua_ban"
 npm start
 ```
+Mở `http://localhost:3080` (hoặc `http://<LAN_IP>:3080` trên điện thoại cùng Wi-Fi).
 
-### Mở ra Internet để điều khiển từ xa (Cloudflare Tunnel)
-Nếu chạy trên máy Windows ở nhà và muốn vào từ 4G/5G bên ngoài:
-```powershell
-cloudflared tunnel --url http://localhost:3080
-```
-*(Khuyên dùng kèm `WEB_PASSWORD` khi mở link công khai.)*
-
----
-
-## 2. Đưa lên VPS Linux bằng Docker (Treo 24/7)
-
-Copy toàn bộ thư mục `j2me-web-runner` lên VPS Linux có cài Docker & Docker Compose, sau đó chạy:
-
+### Đưa lên VPS Linux 24/7 bằng Docker
 ```bash
-# Tùy chọn đặt mật khẩu web
 export WEB_PASSWORD="mat_khau_manh_cua_ban"
-
 docker compose up -d --build
 ```
-
-Truy cập `http://<IP_VPS>:3080`. Toàn bộ file `.jar` đã upload và dữ liệu RMS của từng acc nằm trong thư mục `./data` (được mount bền vững qua restart/rebuild container).
-
-Nếu muốn chạy trực tiếp không qua Docker trên Linux:
-```bash
-bash scripts/setup.sh
-WEB_PASSWORD="mat_khau_cua_ban" npm start
-```
-
----
-
-## 3. Lưu ý tối ưu RAM khi treo nhiều Acc
-- Mặc định mỗi phiên dùng `-Xmx192m` (thực tế thường chiếm ~90–160 MB RAM tùy game và độ phân giải).
-- Với VPS **2 GB RAM**, nên treo khoảng **6–10 acc** (có thể hạ `RAM tối đa` xuống `128` MB trong modal tạo phiên nếu game nhẹ, và giữ `idleFps` ở `3–6`).
-- Với màn hình nhỏ (`240x320`) tiêu tốn ít CPU hơn nhiều so với `360x640`.
+Toàn bộ `.jar`, `sessions.json` và dữ liệu RMS từng acc được lưu bền vững trong `./data`.

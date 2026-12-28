@@ -130,6 +130,7 @@ app.use('/api', (req, res, next) => {
 app.get('/api/health', (req, res) => {
   const sessions = sessionManager.listSessions();
   const runningCount = sessions.filter((s) => s.status === 'running' || s.status === 'starting').length;
+  const totalSessionRssMb = sessions.reduce((sum, s) => sum + (Number.isFinite(s.rssMb) ? s.rssMb : 0), 0);
   res.json({
     ok: true,
     uptimeSec: Math.round(process.uptime()),
@@ -138,6 +139,8 @@ app.get('/api/health', (req, res) => {
     jarCount: jarManager.listJars().length,
     sessionCount: sessions.length,
     runningCount,
+    totalSessionRssMb,
+    autoResume: process.env.AUTO_RESUME_SESSIONS !== 'false',
     memory: {
       totalMb: Math.round(os.totalmem() / (1024 * 1024)),
       freeMb: Math.round(os.freemem() / (1024 * 1024)),
@@ -192,6 +195,24 @@ app.post('/api/sessions', (req, res) => {
   try {
     const session = sessionManager.createSession(req.body || {});
     return res.status(201).json({ session });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/sessions/stop-all', async (req, res) => {
+  try {
+    const sessions = await sessionManager.stopAllSessions();
+    return res.json({ sessions });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/sessions/start-all', async (req, res) => {
+  try {
+    const sessions = await sessionManager.startAllSessions();
+    return res.json({ sessions });
   } catch (err) {
     return res.status(400).json({ error: err.message });
   }
@@ -342,6 +363,11 @@ server.listen(PORT, HOST, () => {
   }
   if (WEB_PASSWORD) {
     console.log('[J2ME Cloud Runner] Password protection ENABLED (WEB_PASSWORD)');
+  }
+  if (process.env.AUTO_RESUME_SESSIONS !== 'false') {
+    sessionManager.resumeWantedSessions().catch((err) => {
+      console.error('[J2ME Cloud Runner] Auto-resume error:', err.message);
+    });
   }
 });
 

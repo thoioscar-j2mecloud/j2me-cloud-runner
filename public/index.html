@@ -52,9 +52,17 @@
   <div class="workspace">
     <!-- Sidebar -->
     <aside class="sidebar">
+      <section class="panel" id="activeSessionsPanel">
+        <div class="panel-header">
+          <h3>🟢 Đang treo (<span id="activeCountLabel">0</span>)</h3>
+          <button id="btnStopAllSidebar" class="btn btn-xs btn-danger hidden" title="Đóng toàn bộ phiên đang treo">■ Đóng hết</button>
+        </div>
+        <div id="activeSessionList" class="item-list"></div>
+      </section>
+
       <section class="panel">
         <div class="panel-header">
-          <h3>Phiên treo (Acc)</h3>
+          <h3>Tất cả phiên (Acc)</h3>
           <button id="btnNewSessionMini" class="icon-btn" title="Tạo phiên mới">+</button>
         </div>
         <div id="sessionList" class="item-list"></div>
@@ -96,10 +104,18 @@
             </div>
 
             <div class="toolbar-controls">
-              <button id="btnStart" class="btn btn-sm btn-success">▶ Chạy</button>
-              <button id="btnStop" class="btn btn-sm btn-danger hidden">■ Dừng</button>
+              <button id="btnStart" class="btn btn-sm btn-success">▶ Chạy treo</button>
+              <button id="btnStop" class="btn btn-sm btn-danger hidden">✕ Đóng phiên đang treo</button>
               <button id="btnRestart" class="btn btn-sm btn-secondary">↻ Khởi động lại</button>
               <button id="btnPause" class="btn btn-sm btn-secondary">⏸ Tạm dừng</button>
+
+              <select id="selectOptPreset" class="select-sm" title="Chế độ tối ưu RAM / FPS">
+                <option value="">Tối ưu nhanh...</option>
+                <option value="eco">Siêu nhẹ (240×320 · 128MB · 24/4 FPS)</option>
+                <option value="balanced">Mượt chuẩn (240×320 · 160MB · 30/5 FPS)</option>
+                <option value="wide">Rộng mượt (240×400 · 192MB · 30/5 FPS)</option>
+                <option value="touch">Cảm ứng to (360×640 · 256MB · 25/4 FPS)</option>
+              </select>
 
               <select id="selectResolution" class="select-sm" title="Độ phân giải màn hình">
                 <option value="240x320">240×320</option>
@@ -109,8 +125,10 @@
               </select>
 
               <select id="selectFpsProfile" class="select-sm" title="FPS khi xem / khi treo ngầm">
+                <option value="24/4">FPS 24 / Ngầm 4</option>
+                <option value="30/5">FPS 30 / Ngầm 5</option>
+                <option value="25/4">FPS 25 / Ngầm 4</option>
                 <option value="20/6">FPS 20 / Ngầm 6</option>
-                <option value="30/6">FPS 30 / Ngầm 6</option>
                 <option value="15/3">FPS 15 / Ngầm 3</option>
                 <option value="60/10">FPS 60 / Ngầm 10</option>
               </select>
@@ -132,8 +150,13 @@
               <button id="btnToggleLogs" class="btn btn-sm btn-ghost">📜 Logs</button>
               <button id="btnScreenshot" class="btn btn-sm btn-ghost" title="Tải ảnh chụp màn hình">📷</button>
               <button id="btnResetRms" class="btn btn-sm btn-ghost" title="Xóa dữ liệu đăng nhập / RMS của phiên này">🧹 Reset RMS</button>
-              <button id="btnDeleteSession" class="btn btn-sm btn-ghost danger-text" title="Xóa phiên này">🗑</button>
+              <button id="btnDeleteSession" class="btn btn-sm btn-ghost danger-text" title="Xóa hẳn phiên này khỏi danh sách">🗑 Xóa hẳn</button>
             </div>
+          </div>
+
+          <div class="afk-notice-bar" id="afkNoticeBar">
+            <span class="afk-notice-text" id="afkNoticeText">✓ Đóng tab trình duyệt game vẫn treo ngầm 24/7 (tự hạ xuống 4 FPS khi không xem)</span>
+            <span class="telemetry-pill" id="telemetryPill">RAM: -- · Real FPS: --</span>
           </div>
 
           <!-- Vietnamese Text Input Bar -->
@@ -219,7 +242,11 @@
             <h2>Lưới nhiều tài khoản đang treo</h2>
             <p class="muted small">Ảnh xem trước tự động làm mới mỗi 5–10 giây mà không tốn CPU dựng frame liên tục.</p>
           </div>
-          <button id="btnGridRefresh" class="btn btn-sm btn-secondary">↻ Làm mới lưới</button>
+          <div class="grid-header-actions">
+            <button id="btnGridStartAll" class="btn btn-sm btn-success">▶ Treo tất cả</button>
+            <button id="btnGridStopAll" class="btn btn-sm btn-danger">■ Đóng tất cả đang treo</button>
+            <button id="btnGridRefresh" class="btn btn-sm btn-secondary">↻ Làm mới lưới</button>
+          </div>
         </div>
         <div id="sessionGrid" class="session-grid"></div>
       </section>
@@ -242,11 +269,20 @@
           <span>Chọn file game (.JAR)</span>
           <select id="sessJarId" required></select>
         </label>
+        <label class="field">
+          <span>Chế độ tối ưu RAM / FPS</span>
+          <select id="sessOptPreset">
+            <option value="eco" selected>Siêu nhẹ — Treo nhiều acc (Win365 4GB): 240×320 · 128MB · 24/4 FPS</option>
+            <option value="balanced">Mượt chuẩn — Vừa chơi vừa treo: 240×320 · 160MB · 30/5 FPS</option>
+            <option value="wide">Màn hình rộng mượt: 240×400 · 192MB · 30/5 FPS</option>
+            <option value="touch">Cảm ứng to (360×640): 360×640 · 256MB · 25/4 FPS</option>
+          </select>
+        </label>
         <div class="grid-2">
           <label class="field">
             <span>Độ phân giải</span>
             <select id="sessResPreset">
-              <option value="240x320">240 × 320 (Chuẩn J2ME)</option>
+              <option value="240x320" selected>240 × 320 (Chuẩn J2ME)</option>
               <option value="320x240">320 × 240 (Ngang)</option>
               <option value="240x400">240 × 400</option>
               <option value="360x640">360 × 640 (Cảm ứng)</option>
@@ -255,7 +291,7 @@
           </label>
           <label class="field">
             <span>RAM tối đa (MB)</span>
-            <input type="number" id="sessMaxMem" value="192" min="64" max="1024" />
+            <input type="number" id="sessMaxMem" value="128" min="64" max="1024" />
           </label>
         </div>
         <div id="customResRow" class="grid-2 hidden">
@@ -271,11 +307,11 @@
         <div class="grid-2">
           <label class="field">
             <span>FPS khi đang xem</span>
-            <input type="number" id="sessActiveFps" value="20" min="1" max="60" />
+            <input type="number" id="sessActiveFps" value="24" min="1" max="60" />
           </label>
           <label class="field">
             <span>FPS khi treo ngầm (AFK)</span>
-            <input type="number" id="sessIdleFps" value="6" min="1" max="60" />
+            <input type="number" id="sessIdleFps" value="4" min="1" max="60" />
           </label>
         </div>
         <label class="checkbox-field">
