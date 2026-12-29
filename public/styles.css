@@ -969,6 +969,100 @@ textarea:focus { border-color: var(--primary); }
   line-height: 1.45;
 }
 
+/* Auth Tabs & User Pill & Multi-tenant Admin */
+.auth-tabs {
+  display: flex;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 3px;
+  gap: 4px;
+}
+.auth-tab {
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.auth-tab:hover { color: var(--text); }
+.auth-tab.active {
+  background: var(--primary);
+  color: #fff;
+}
+.pill-user {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.35);
+}
+.proxy-required-hint {
+  font-size: 11.5px;
+  color: #fbbf24;
+  margin-top: 2px;
+}
+.admin-stats-bar {
+  background: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(59, 130, 246, 0.28);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  color: #bfdbfe;
+}
+.admin-settings-box {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.admin-inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.admin-create-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.admin-create-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 78px auto;
+  gap: 8px;
+  align-items: center;
+}
+.admin-user-row {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.admin-user-row.disabled {
+  opacity: 0.65;
+  border-color: rgba(239, 68, 68, 0.35);
+}
+.admin-user-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 @media (max-width: 900px) {
   .workspace {
     grid-template-columns: 1fr;
@@ -984,4 +1078,5 @@ textarea:focus { border-color: var(--primary); }
   }
   .hide-sm { display: none; }
   .keypad-panel { width: 100%; max-width: 320px; }
+  .admin-create-grid { grid-template-columns: 1fr 1fr; }
 }

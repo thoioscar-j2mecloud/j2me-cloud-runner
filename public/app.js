@@ -23,16 +23,49 @@
     nativeHeight: 320,
     displayInfo: null,
     pointerDown: false,
-    authRequired: false,
+    authRequired: true,
+    user: null,
+    allowPublicRegister: true,
+    requireProxy: true,
+    pollTimer: null,
     pendingFrameBlob: null,
     isDecodingFrame: false,
   };
 
   const els = {
     authOverlay: document.getElementById('authOverlay'),
+    authTabLogin: document.getElementById('authTabLogin'),
+    authTabRegister: document.getElementById('authTabRegister'),
     authForm: document.getElementById('authForm'),
+    authUsername: document.getElementById('authUsername'),
     authPassword: document.getElementById('authPassword'),
     authError: document.getElementById('authError'),
+    registerForm: document.getElementById('registerForm'),
+    regUsername: document.getElementById('regUsername'),
+    regPassword: document.getElementById('regPassword'),
+    regPasswordConfirm: document.getElementById('regPasswordConfirm'),
+    regError: document.getElementById('regError'),
+    userPill: document.getElementById('userPill'),
+    btnChangePassword: document.getElementById('btnChangePassword'),
+    btnOpenAdminModal: document.getElementById('btnOpenAdminModal'),
+    adminLocalJarSection: document.getElementById('adminLocalJarSection'),
+    passwordModal: document.getElementById('passwordModal'),
+    changePasswordForm: document.getElementById('changePasswordForm'),
+    oldPass: document.getElementById('oldPass'),
+    newPass: document.getElementById('newPass'),
+    confirmNewPass: document.getElementById('confirmNewPass'),
+    passwordModalError: document.getElementById('passwordModalError'),
+    adminModal: document.getElementById('adminModal'),
+    adminStatsBar: document.getElementById('adminStatsBar'),
+    chkAdminAllowRegister: document.getElementById('chkAdminAllowRegister'),
+    inpAdminDefaultMaxSessions: document.getElementById('inpAdminDefaultMaxSessions'),
+    btnAdminSaveSettings: document.getElementById('btnAdminSaveSettings'),
+    adminCreateUserForm: document.getElementById('adminCreateUserForm'),
+    newClientUsername: document.getElementById('newClientUsername'),
+    newClientPassword: document.getElementById('newClientPassword'),
+    newClientMaxSessions: document.getElementById('newClientMaxSessions'),
+    adminModalError: document.getElementById('adminModalError'),
+    adminUserList: document.getElementById('adminUserList'),
     btnLogout: document.getElementById('btnLogout'),
     serverStatsText: document.getElementById('serverStatsText'),
     afkCounterPill: document.getElementById('afkCounterPill'),
@@ -151,15 +184,28 @@
         ...(opts.headers || {}),
       },
     });
-    if (res.status === 401) {
-      els.authOverlay.classList.remove('hidden');
-      throw new Error('Cần đăng nhập');
-    }
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      if (!url.startsWith('/api/auth/')) {
+        stopPolling();
+        disconnectWebSocket();
+        els.authOverlay.classList.remove('hidden');
+      }
+      throw new Error(data.error || 'Cần đăng nhập');
+    }
     if (!res.ok) {
       throw new Error(data.error || `HTTP ${res.status}`);
     }
     return data;
+  }
+
+  function formatClock(ts) {
+    if (!ts) return '--:--:--';
+    try {
+      return new Date(ts).toLocaleTimeString('vi-VN', { hour12: false });
+    } catch (_) {
+      return '--:--:--';
+    }
   }
 
   function formatUptime(ms) {
@@ -201,17 +247,49 @@
     return `Max ${s.maxMemMb} MB`;
   }
 
+  function switchAuthTab(tab) {
+    const isReg = tab === 'register' && state.allowPublicRegister;
+    els.authTabLogin.classList.toggle('active', !isReg);
+    els.authTabRegister.classList.toggle('active', isReg);
+    els.authForm.classList.toggle('hidden', isReg);
+    els.registerForm.classList.toggle('hidden', !isReg);
+    els.authError.classList.add('hidden');
+    els.regError.classList.add('hidden');
+  }
+
+  function applyUserUi(user) {
+    state.user = user || null;
+    const loggedIn = Boolean(user);
+    const isAdmin = Boolean(user && user.role === 'admin');
+    els.btnLogout.classList.toggle('hidden', !loggedIn);
+    els.btnChangePassword.classList.toggle('hidden', !loggedIn);
+    els.userPill.classList.toggle('hidden', !loggedIn);
+    els.btnOpenAdminModal.classList.toggle('hidden', !isAdmin);
+    els.adminLocalJarSection.classList.toggle('hidden', !isAdmin);
+    els.lanUrlPill.classList.toggle('hidden', !isAdmin);
+    if (user) {
+      els.userPill.textContent = `👤 ${user.username}${isAdmin ? ' (Admin)' : ''}`;
+      if (user.mustChangePassword) {
+        toast('Admin đang dùng mật khẩu mặc định (admin123) — hãy bấm 🔑 Đổi MK ngay!', 'error');
+      }
+    }
+  }
+
   async function init() {
     try {
       const auth = await api('/api/auth/status');
-      state.authRequired = auth.authRequired;
-      if (auth.authRequired) {
-        els.btnLogout.classList.remove('hidden');
-      }
-      if (auth.authRequired && !auth.authenticated) {
+      state.authRequired = auth.authRequired !== false;
+      state.allowPublicRegister = auth.allowPublicRegister !== false;
+      state.requireProxy = auth.requireProxy !== false;
+      els.authTabRegister.classList.toggle('hidden', !state.allowPublicRegister);
+
+      if (!auth.authenticated || !auth.user) {
+        applyUserUi(null);
+        switchAuthTab('login');
         els.authOverlay.classList.remove('hidden');
         return;
       }
+      applyUserUi(auth.user);
       await loadAllData();
       startPolling();
     } catch (err) {
@@ -229,6 +307,9 @@
     state.jars = jarsData.jars || [];
     state.sessions = sessData.sessions || [];
     state.proxies = proxyData.proxies || [];
+    if (health.requireProxy !== undefined) {
+      state.requireProxy = Boolean(health.requireProxy);
+    }
 
     updateHealthHeader(health);
 
@@ -255,16 +336,31 @@
   function updateHealthHeader(health) {
     if (health.lanUrls && health.lanUrls.length > 0) {
       els.lanUrlPill.textContent = health.lanUrls[0];
+      els.lanUrlPill.classList.remove('hidden');
+    } else {
+      els.lanUrlPill.classList.add('hidden');
     }
     if (els.proxyCountLabel) {
-      els.proxyCountLabel.textContent = String(state.proxies.length || health.proxyCount || 0);
+      els.proxyCountLabel.textContent = String(state.proxies.length);
     }
     const rssPart = health.totalSessionRssMb ? ` · Acc ${health.totalSessionRssMb} MB` : '';
-    els.serverStatsText.textContent = `RAM trống ${health.memory.freeMb} MB / ${health.memory.totalMb} MB${rssPart}`;
+    if (health.memory) {
+      els.serverStatsText.textContent = `RAM trống ${health.memory.freeMb} MB / ${health.memory.totalMb} MB${rssPart}`;
+    } else {
+      els.serverStatsText.textContent = `Tối đa ${health.maxSessions || '?'} acc · ${health.runningCount || 0} đang treo${rssPart}`;
+    }
+  }
+
+  function stopPolling() {
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
   }
 
   function startPolling() {
-    setInterval(async () => {
+    stopPolling();
+    state.pollTimer = setInterval(async () => {
       try {
         const [health, sessData, proxyData] = await Promise.all([
           api('/api/health'),
@@ -286,10 +382,28 @@
   function populateProxySelect(selectEl, selectedProxyId) {
     if (!selectEl) return;
     selectEl.innerHTML = '';
-    const directOpt = document.createElement('option');
-    directOpt.value = '';
-    directOpt.textContent = '🌐 IP gốc máy chủ (Direct)';
-    selectEl.appendChild(directOpt);
+
+    if (!state.requireProxy) {
+      const directOpt = document.createElement('option');
+      directOpt.value = '';
+      directOpt.textContent = '🌐 IP gốc máy chủ (Direct)';
+      selectEl.appendChild(directOpt);
+    } else if (state.proxies.length === 0) {
+      const emptyOpt = document.createElement('option');
+      emptyOpt.value = '';
+      emptyOpt.disabled = true;
+      emptyOpt.selected = true;
+      emptyOpt.textContent = '⚠ Chưa có Proxy — hãy thêm Proxy trước';
+      selectEl.appendChild(emptyOpt);
+      return;
+    } else if (!selectedProxyId && selectEl !== els.sessProxyId) {
+      const pickOpt = document.createElement('option');
+      pickOpt.value = '';
+      pickOpt.disabled = true;
+      pickOpt.selected = true;
+      pickOpt.textContent = '⚠ Chọn Proxy của bạn';
+      selectEl.appendChild(pickOpt);
+    }
 
     for (const p of state.proxies) {
       const opt = document.createElement('option');
@@ -303,7 +417,15 @@
       opt.textContent = `${p.type.toUpperCase()} ${p.host}:${p.port}${userPart}${ipPart}${lbl} [${p.usedByCount}/2 acc]${chk}`;
       selectEl.appendChild(opt);
     }
-    selectEl.value = selectedProxyId || '';
+
+    if (selectedProxyId && state.proxies.some((p) => p.id === selectedProxyId)) {
+      selectEl.value = selectedProxyId;
+    } else if (state.requireProxy && selectEl === els.sessProxyId && state.proxies.length > 0) {
+      const freeProxy = state.proxies.find((p) => p.usedByCount < 2) || state.proxies[0];
+      selectEl.value = freeProxy.id;
+    } else if (!state.requireProxy) {
+      selectEl.value = selectedProxyId || '';
+    }
   }
 
   function renderSidebar() {
@@ -363,7 +485,7 @@
             <span>${escapeHtml(s.jarName)}</span>
             <span>${s.status === 'running' ? `${formatUptime(s.uptimeMs)}${ramTxt}` : `${s.width}×${s.height} · ${s.maxMemMb}MB`}</span>
           </div>
-          <div class="proxy-chip">🌐 ${escapeHtml(s.proxyLabel || 'IP gốc (Direct)')}</div>
+          <div class="proxy-chip">🌐 ${escapeHtml((s.proxyLabel || '⚠ Chưa gán Proxy') + (s.proxyExitIp ? ` → ${s.proxyExitIp}` : ''))}</div>
           <div class="card-actions">
             ${s.status === 'stopped'
               ? `<button class="btn btn-sm btn-success full-width" data-action="start" data-id="${s.id}">▶ Chạy treo</button>`
@@ -389,6 +511,7 @@
       els.jarList.innerHTML = '<div class="muted small">Chưa có file .jar nào.</div>';
     } else {
       for (const j of state.jars) {
+        const canDel = state.user && (state.user.role === 'admin' || (j.ownerId && j.ownerId === state.user.id));
         const card = document.createElement('div');
         card.className = 'list-card';
         card.innerHTML = `
@@ -407,11 +530,16 @@
           </div>
           <div class="card-actions">
             <button class="btn btn-sm btn-primary" style="flex:1" data-jar-create="${j.id}">+ Treo file này</button>
-            <button class="btn btn-sm btn-ghost danger-text" data-jar-delete="${j.id}" title="Xóa file">🗑</button>
+            ${canDel
+              ? `<button class="btn btn-sm btn-ghost danger-text" data-jar-delete="${j.id}" title="Xóa file">🗑</button>`
+              : `<span class="usage-badge" title="Game dùng chung">Chung</span>`}
           </div>
         `;
         card.querySelector('[data-jar-create]').addEventListener('click', () => openSessionModal(j.id));
-        card.querySelector('[data-jar-delete]').addEventListener('click', () => deleteJar(j.id));
+        const delBtn = card.querySelector('[data-jar-delete]');
+        if (delBtn) {
+          delBtn.addEventListener('click', () => deleteJar(j.id));
+        }
         els.jarList.appendChild(card);
       }
     }
@@ -506,7 +634,12 @@
     els.btnStart.classList.toggle('hidden', !isStopped);
     els.btnStop.classList.toggle('hidden', isStopped);
 
-    els.afkNoticeText.textContent = `✓ Đóng tab trình duyệt game vẫn treo ngầm 24/7 (tự hạ xuống ${s.idleFps} FPS khi không xem)`;
+    if (s.status === 'running') {
+      const snapTxt = s.lastFrameAt ? ` · Ảnh nền: ${formatClock(s.lastFrameAt)}` : '';
+      els.afkNoticeText.textContent = `✓ Đang treo liên tục ${formatUptime(s.uptimeMs)} (từ ${formatClock(s.startedAt)} · PID ${s.pid || '--'}${snapTxt}) — Tắt web vẫn chạy ngầm ${s.idleFps} FPS (xem 📜 Logs để kiểm chứng)`;
+    } else {
+      els.afkNoticeText.textContent = `✓ Đóng tab trình duyệt game vẫn treo ngầm 24/7 (tự hạ xuống ${s.idleFps} FPS khi không xem)`;
+    }
 
     const info = state.displayInfo || s.displayInfo;
     const ramLabel = formatSessionRam(s, info);
@@ -900,6 +1033,11 @@
     const s = getSelectedSession();
     if (!s) return;
     const proxyId = els.selectSessionProxy.value || null;
+    if (!proxyId && state.requireProxy) {
+      toast('Bắt buộc chọn 1 Proxy riêng (IP gốc máy chủ đã tắt)', 'error');
+      populateProxySelect(els.selectSessionProxy, s.proxyId);
+      return;
+    }
     try {
       await api(`/api/sessions/${s.id}`, {
         method: 'PATCH',
@@ -1030,7 +1168,7 @@
             <span>${escapeHtml(s.jarName)}</span>
             <span>${s.status === 'running' ? `${formatUptime(s.uptimeMs)} · ${ramStr}` : `${s.width}×${s.height} · ${s.maxMemMb}MB`}</span>
           </div>
-          <div class="proxy-chip">🌐 ${escapeHtml(s.proxyLabel || 'IP gốc (Direct)')}</div>
+          <div class="proxy-chip">🌐 ${escapeHtml((s.proxyLabel || '⚠ Chưa gán Proxy') + (s.proxyExitIp ? ` → ${s.proxyExitIp}` : ''))}</div>
           <div class="card-actions">
             ${s.status === 'stopped'
               ? `<button class="btn btn-sm btn-success" style="flex:1" data-grid-act="start">▶ Chạy</button>`
@@ -1168,7 +1306,7 @@
       });
 
       card.querySelector('[data-px-del]').addEventListener('click', async () => {
-        if (!confirm(`Xóa proxy ${p.host}:${p.port}? (Các phiên đang gán proxy này sẽ chuyển về IP gốc)`)) return;
+        if (!confirm(`Xóa proxy ${p.host}:${p.port}? (Các phiên đang dùng proxy này sẽ bị dừng để không lộ IP gốc)`)) return;
         try {
           await api(`/api/proxies/${p.id}`, { method: 'DELETE' });
           toast('Đã xóa proxy');
@@ -1347,6 +1485,11 @@
   els.createSessionForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     els.sessionModalError.classList.add('hidden');
+    if (state.requireProxy && !els.sessProxyId.value) {
+      els.sessionModalError.textContent = 'Bắt buộc chọn 1 Proxy riêng trước khi tạo phiên (IP gốc máy chủ đã tắt).';
+      els.sessionModalError.classList.remove('hidden');
+      return;
+    }
     try {
       const created = await api('/api/sessions', {
         method: 'POST',
@@ -1449,17 +1592,25 @@
     }
   }
 
-  // Auth
+  // Auth & Register & Password & Admin Panel
+  els.authTabLogin.addEventListener('click', () => switchAuthTab('login'));
+  els.authTabRegister.addEventListener('click', () => switchAuthTab('register'));
+
   els.authForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     els.authError.classList.add('hidden');
     try {
-      await api('/api/auth/login', {
+      const res = await api('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ password: els.authPassword.value }),
+        body: JSON.stringify({
+          username: els.authUsername.value.trim(),
+          password: els.authPassword.value,
+        }),
       });
       els.authOverlay.classList.add('hidden');
       els.authPassword.value = '';
+      state.selectedSessionId = null;
+      applyUserUi(res.user);
       await loadAllData();
       startPolling();
     } catch (err) {
@@ -1468,9 +1619,239 @@
     }
   });
 
+  els.registerForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.regError.classList.add('hidden');
+    if (els.regPassword.value !== els.regPasswordConfirm.value) {
+      els.regError.textContent = 'Mật khẩu nhập lại không khớp';
+      els.regError.classList.remove('hidden');
+      return;
+    }
+    try {
+      const res = await api('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: els.regUsername.value.trim(),
+          password: els.regPassword.value,
+        }),
+      });
+      els.authOverlay.classList.add('hidden');
+      els.regPassword.value = '';
+      els.regPasswordConfirm.value = '';
+      state.selectedSessionId = null;
+      applyUserUi(res.user);
+      await loadAllData();
+      startPolling();
+      toast('Đăng ký & đăng nhập thành công', 'success');
+    } catch (err) {
+      els.regError.textContent = err.message;
+      els.regError.classList.remove('hidden');
+    }
+  });
+
   els.btnLogout.addEventListener('click', async () => {
-    await api('/api/auth/logout', { method: 'POST' });
+    try {
+      await api('/api/auth/logout', { method: 'POST' });
+    } catch (_) {}
+    stopPolling();
+    disconnectWebSocket();
     location.reload();
+  });
+
+  els.btnChangePassword.addEventListener('click', () => {
+    els.passwordModalError.classList.add('hidden');
+    els.oldPass.value = '';
+    els.newPass.value = '';
+    els.confirmNewPass.value = '';
+    els.passwordModal.classList.remove('hidden');
+  });
+
+  els.changePasswordForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.passwordModalError.classList.add('hidden');
+    if (els.newPass.value !== els.confirmNewPass.value) {
+      els.passwordModalError.textContent = 'Mật khẩu mới nhập lại không khớp';
+      els.passwordModalError.classList.remove('hidden');
+      return;
+    }
+    try {
+      const res = await api('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({
+          oldPassword: els.oldPass.value,
+          newPassword: els.newPass.value,
+        }),
+      });
+      els.passwordModal.classList.add('hidden');
+      applyUserUi(res.user);
+      toast('Đã đổi mật khẩu thành công', 'success');
+    } catch (err) {
+      els.passwordModalError.textContent = err.message;
+      els.passwordModalError.classList.remove('hidden');
+    }
+  });
+
+  async function loadAdminOverview() {
+    const data = await api('/api/admin/overview');
+    const sys = data.system;
+    els.adminStatsBar.textContent =
+      `Hệ thống: RAM trống ${sys.freeMb}/${sys.totalMb} MB · Acc ăn ${sys.totalSessionRssMb} MB · Đang treo ${sys.totalRunning}/${sys.totalSessions} acc · Tổng ${sys.totalProxies} proxy`;
+    els.chkAdminAllowRegister.checked = Boolean(data.settings.allowPublicRegister);
+    els.inpAdminDefaultMaxSessions.value = data.settings.defaultMaxSessions || 4;
+    renderAdminUsers(data.users || []);
+  }
+
+  function renderAdminUsers(users) {
+    els.adminUserList.innerHTML = '';
+    if (users.length === 0) {
+      els.adminUserList.innerHTML = '<div class="muted small">Chưa có tài khoản nào.</div>';
+      return;
+    }
+    for (const u of users) {
+      const row = document.createElement('div');
+      row.className = `admin-user-row ${u.disabled ? 'disabled' : ''}`;
+      const isMainAdmin = u.id === 'usr_admin';
+      const isSelf = state.user && state.user.id === u.id;
+      const roleBadge = u.role === 'admin' ? '<span class="proto-badge">ADMIN</span>' : '<span class="proto-badge proto-http">KHÁCH</span>';
+      const statusTxt = u.disabled ? '<span class="badge badge-stopped">Đã khóa</span>' : '';
+      const lastLogin = u.lastLoginAt ? formatClock(u.lastLoginAt) : 'Chưa từng';
+      row.innerHTML = `
+        <div class="proxy-item-main">
+          <div class="proxy-item-top">
+            ${roleBadge}
+            <strong>${escapeHtml(u.username)}</strong>
+            ${statusTxt}
+            <span class="usage-badge">${u.runningCount}/${u.sessionCount} acc (max ${u.maxSessions})</span>
+            <span class="usage-badge">${u.proxyCount} proxy</span>
+          </div>
+          <div class="proxy-item-sub">
+            <span>RAM acc: ${u.totalRssMb} MB</span>
+            <span>Đăng nhập gần nhất: ${escapeHtml(lastLogin)}</span>
+          </div>
+        </div>
+        <div class="admin-user-actions">
+          <input type="number" min="1" max="200" value="${u.maxSessions}" data-usr-max="${u.id}" style="width:62px;padding:4px 6px;font-size:12px" title="Giới hạn acc" />
+          <button type="button" class="btn btn-xs btn-secondary" data-usr-save="${u.id}">Lưu max</button>
+          <button type="button" class="btn btn-xs btn-secondary" data-usr-pass="${u.id}">Đặt lại MK</button>
+          ${!isMainAdmin && !isSelf
+            ? `<button type="button" class="btn btn-xs ${u.disabled ? 'btn-success' : 'btn-danger'}" data-usr-lock="${u.id}">${u.disabled ? 'Mở khóa' : 'Khóa'}</button>
+               <button type="button" class="btn btn-xs btn-ghost danger-text" data-usr-del="${u.id}" title="Xóa tài khoản và toàn bộ phiên/proxy">🗑</button>`
+            : ''}
+        </div>
+      `;
+
+      row.querySelector('[data-usr-save]').addEventListener('click', async () => {
+        const val = Number(row.querySelector('[data-usr-max]').value);
+        try {
+          await api(`/api/admin/users/${u.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ maxSessions: val }),
+          });
+          toast(`Đã cập nhật giới hạn acc cho ${u.username}`, 'success');
+          await loadAdminOverview();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+
+      row.querySelector('[data-usr-pass]').addEventListener('click', async () => {
+        const nextPass = prompt(`Nhập mật khẩu mới cho "${u.username}" (tối thiểu 6 ký tự):`);
+        if (nextPass === null) return;
+        try {
+          await api(`/api/admin/users/${u.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ password: nextPass }),
+          });
+          toast(`Đã đặt lại mật khẩu cho ${u.username}`, 'success');
+          await loadAdminOverview();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+
+      const lockBtn = row.querySelector('[data-usr-lock]');
+      if (lockBtn) {
+        lockBtn.addEventListener('click', async () => {
+          try {
+            await api(`/api/admin/users/${u.id}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ disabled: !u.disabled }),
+            });
+            toast(!u.disabled ? `Đã khóa & dừng các acc của ${u.username}` : `Đã mở khóa ${u.username}`, 'success');
+            await loadAdminOverview();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+      }
+
+      const delBtn = row.querySelector('[data-usr-del]');
+      if (delBtn) {
+        delBtn.addEventListener('click', async () => {
+          if (!confirm(`Xóa hẳn tài khoản "${u.username}" cùng toàn bộ Proxy và ${u.sessionCount} phiên treo của khách này?`)) return;
+          try {
+            await api(`/api/admin/users/${u.id}`, { method: 'DELETE' });
+            toast(`Đã xóa tài khoản ${u.username}`);
+            await loadAdminOverview();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+      }
+
+      els.adminUserList.appendChild(row);
+    }
+  }
+
+  els.btnOpenAdminModal.addEventListener('click', async () => {
+    els.adminModalError.classList.add('hidden');
+    els.adminModal.classList.remove('hidden');
+    try {
+      await loadAdminOverview();
+    } catch (err) {
+      els.adminModalError.textContent = err.message;
+      els.adminModalError.classList.remove('hidden');
+    }
+  });
+
+  async function saveAdminSettings() {
+    try {
+      const res = await api('/api/admin/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          allowPublicRegister: els.chkAdminAllowRegister.checked,
+          defaultMaxSessions: Number(els.inpAdminDefaultMaxSessions.value),
+        }),
+      });
+      state.allowPublicRegister = res.settings.allowPublicRegister;
+      toast('Đã lưu cài đặt đăng ký & hạn mức mặc định', 'success');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+  els.chkAdminAllowRegister.addEventListener('change', saveAdminSettings);
+  els.btnAdminSaveSettings.addEventListener('click', saveAdminSettings);
+
+  els.adminCreateUserForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.adminModalError.classList.add('hidden');
+    try {
+      await api('/api/admin/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: els.newClientUsername.value.trim(),
+          password: els.newClientPassword.value,
+          maxSessions: Number(els.newClientMaxSessions.value),
+        }),
+      });
+      els.newClientUsername.value = '';
+      els.newClientPassword.value = '';
+      toast('Đã tạo tài khoản khách mới', 'success');
+      await loadAdminOverview();
+    } catch (err) {
+      els.adminModalError.textContent = err.message;
+      els.adminModalError.classList.remove('hidden');
+    }
   });
 
   window.addEventListener('resize', () => {
