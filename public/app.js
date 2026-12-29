@@ -294,11 +294,13 @@
     for (const p of state.proxies) {
       const opt = document.createElement('option');
       opt.value = p.id;
+      const userPart = p.username ? ` · ${p.username}` : '';
+      const ipPart = p.lastCheck && p.lastCheck.exitIp && p.lastCheck.exitIp !== p.host ? ` → ${p.lastCheck.exitIp}` : '';
       const lbl = p.label ? ` (${p.label})` : '';
       const chk = p.lastCheck
         ? (p.lastCheck.gamePortOk ? ' · ✅19128' : (p.lastCheck.ok ? ' · ⚠Chặn19128' : ' · ❌Lỗi'))
         : '';
-      opt.textContent = `${p.type.toUpperCase()} ${p.host}:${p.port}${lbl} [${p.usedByCount}/2 acc]${chk}`;
+      opt.textContent = `${p.type.toUpperCase()} ${p.host}:${p.port}${userPart}${ipPart}${lbl} [${p.usedByCount}/2 acc]${chk}`;
       selectEl.appendChild(opt);
     }
     selectEl.value = selectedProxyId || '';
@@ -1137,7 +1139,7 @@
           <div class="proxy-item-top">
             <span class="proto-badge ${protoClass}">${escapeHtml(p.type)}</span>
             <strong>${escapeHtml(p.host)}:${p.port}</strong>
-            ${p.hasAuth ? '<span title="Có user/pass">🔒</span>' : ''}
+            ${p.hasAuth ? `<span class="muted small" title="Username">🔒 ${escapeHtml(p.username)}</span>` : ''}
             ${p.label ? `<span class="muted small">#${escapeHtml(p.label)}</span>` : ''}
             <span class="usage-badge ${usageWarn}">${p.usedByCount}/2 acc${p.activeByCount ? ` (${p.activeByCount} đang treo)` : ''}</span>
           </div>
@@ -1283,14 +1285,42 @@
   });
 
   els.btnCheckAllProxies.addEventListener('click', async () => {
+    els.proxyModalError.classList.add('hidden');
     els.btnCheckAllProxies.disabled = true;
     els.btnCheckAllProxies.textContent = '⏳ Đang kiểm tra...';
     try {
+      const pendingText = els.proxyBulkInput.value.trim();
+      if (pendingText) {
+        const res = await api('/api/proxies', {
+          method: 'POST',
+          body: JSON.stringify({
+            text: pendingText,
+            defaultType: els.proxyDefaultType.value,
+          }),
+        });
+        els.proxyBulkInput.value = '';
+        await loadAllData();
+        renderProxyList();
+        if (res.errors && res.errors.length) {
+          els.proxyModalError.textContent = res.errors.join(' | ');
+          els.proxyModalError.classList.remove('hidden');
+        }
+      }
+      if (state.proxies.length === 0) {
+        toast('Kho proxy đang trống — hãy dán proxy vào ô rồi bấm "+ Thêm Proxy" trước!', 'error');
+        return;
+      }
       await api('/api/proxies/check-all', { method: 'POST', body: '{}' });
       await loadAllData();
       renderProxyList();
-      toast('Đã kiểm tra xong toàn bộ Proxy', 'success');
+      const okPort = state.proxies.filter((p) => p.lastCheck && p.lastCheck.gamePortOk).length;
+      toast(
+        `Đã kiểm tra ${state.proxies.length} proxy (${okPort} vào được cổng 19128)`,
+        okPort > 0 ? 'success' : 'error'
+      );
     } catch (err) {
+      els.proxyModalError.textContent = err.message;
+      els.proxyModalError.classList.remove('hidden');
       toast(err.message, 'error');
     } finally {
       els.btnCheckAllProxies.disabled = false;
