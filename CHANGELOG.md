@@ -1,7 +1,22 @@
 # Changelog
 
 All notable changes to **J2ME Cloud Runner** are documented in this file.
-Published releases below cover `v0.1.0` through `v0.1.1` (2 release(s)).
+Published releases below cover `v0.1.0` through `v0.1.2` (3 release(s)).
+
+## [v0.1.2] - 2026-12-29 — Update API endpoints (POST /api/auth/register)
+
+- **Update API endpoints (POST /api/admin/users/:id/stop-all)**
+  - API routes: POST /api/admin/users/:id/stop-all
+  - JS functions: applyPerfUi, applyServerRamUi, renderSharedModalJars
+  - CSS rules: .ram-full-banner, .locked-perf-box, .modal-xl, .jar-group-title (+3 more)
+  - Diff stats: +474 / -65 lines across 4 file(s)
+- **Update API endpoints (POST /api/auth/register)**
+  - API routes: POST /api/auth/register, POST /api/auth/change-password, GET /api/admin/overview, PATCH /api/admin/settings, POST /api/admin/users (+4 more)
+  - JS functions: formatClock, switchAuthTab, applyUserUi, stopPolling, loadAdminOverview (+9 more)
+  - CSS rules: .auth-tabs, .auth-tab, .pill-user, .proxy-required-hint (+7 more)
+  - Diff stats: +1140 / -109 lines across 4 file(s)
+- **Refine public/app.js**
+  - Diff stats: +33 / -3 lines across 1 file(s)
 
 ## [v0.1.1] - 2026-12-28 — Implement full Multi-Protocol Proxy Support (SOCKS5 + HTTP CONNECT + SOCKS4)
 

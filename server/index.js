@@ -36,6 +36,7 @@ const sessionManager = new SessionManager({
   jarManager,
   proxyManager,
   allowDirectIp: ALLOW_DIRECT_IP,
+  getRamGuardConfig: () => userManager.getSettings(),
 });
 
 function parseCookies(cookieHeader) {
@@ -200,6 +201,7 @@ app.get('/api/health', (req, res) => {
   const userProxies = proxyManager.listProxies(userSessions, req.user.id);
   const runningCount = userSessions.filter((s) => s.status === 'running' || s.status === 'starting').length;
   const totalSessionRssMb = userSessions.reduce((sum, s) => sum + (Number.isFinite(s.rssMb) ? s.rssMb : 0), 0);
+  const ramStatus = sessionManager.getServerRamStatus();
 
   const payload = {
     ok: true,
@@ -212,9 +214,13 @@ app.get('/api/health', (req, res) => {
     runningCount,
     totalSessionRssMb,
     maxSessions: req.user.maxSessions,
+    allowCustomPerf: req.user.role === 'admin' || Boolean(req.user.allowCustomPerf),
     requireProxy: !ALLOW_DIRECT_IP,
     autoResume: process.env.AUTO_RESUME_SESSIONS !== 'false',
     port: PORT,
+    serverRam: req.user.role === 'admin'
+      ? ramStatus
+      : { isFull: ramStatus.isFull, reason: ramStatus.reason, usedPct: ramStatus.usedPct },
   };
 
   if (req.user.role === 'admin') {
@@ -233,6 +239,7 @@ app.get('/api/health', (req, res) => {
 app.get('/api/admin/overview', requireAdmin, (req, res) => {
   const allSessions = sessionManager.listSessions();
   const allProxies = proxyManager.listProxies(allSessions);
+  const ramStatus = sessionManager.getServerRamStatus();
   const users = userManager.listUsers().map((u) => {
     const ownedSessions = allSessions.filter((s) => s.ownerId === u.id);
     const ownedRunning = ownedSessions.filter((s) => s.status === 'running' || s.status === 'starting');
@@ -244,6 +251,21 @@ app.get('/api/admin/overview', requireAdmin, (req, res) => {
       runningCount: ownedRunning.length,
       proxyCount: ownedProxies.length,
       totalRssMb,
+      sessions: ownedSessions.map((s) => ({
+        id: s.id,
+        name: s.name,
+        jarName: s.jarName,
+        status: s.status,
+        rssMb: s.rssMb,
+        uptimeMs: s.uptimeMs,
+        width: s.width,
+        height: s.height,
+        activeFps: s.activeFps,
+        idleFps: s.idleFps,
+        maxMemMb: s.maxMemMb,
+        proxyLabel: s.proxyLabel,
+        proxyExitIp: s.proxyExitIp,
+      })),
     };
   });
 
@@ -254,20 +276,28 @@ app.get('/api/admin/overview', requireAdmin, (req, res) => {
     settings: userManager.getSettings(),
     users,
     system: {
-      totalMb: Math.round(os.totalmem() / (1024 * 1024)),
-      freeMb: Math.round(os.freemem() / (1024 * 1024)),
+      totalMb: ramStatus.totalMb,
+      freeMb: ramStatus.freeMb,
+      usedPct: ramStatus.usedPct,
       nodeRssMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
       totalSessions: allSessions.length,
       totalRunning,
       totalSessionRssMb,
       totalProxies: allProxies.length,
+      ramStatus,
     },
   });
 });
 
 app.patch('/api/admin/settings', requireAdmin, (req, res) => {
   try {
-    const settings = userManager.updateSettings(req.body || {});
+    const body = req.body || {};
+    const settings = userManager.updateSettings({
+      allowPublicRegister: body.allowPublicRegister,
+      defaultMaxSessions: body.defaultMaxSessions,
+      minFreeRamMb: body.minFreeRamMb,
+      maxRamUsagePercent: body.maxRamUsagePercent,
+    });
     return res.json({ settings });
   } catch (err) {
     return res.status(400).json({ error: err.message });
@@ -282,6 +312,7 @@ app.post('/api/admin/users', requireAdmin, (req, res) => {
       password: body.password,
       role: 'user',
       maxSessions: body.maxSessions,
+      allowCustomPerf: Boolean(body.allowCustomPerf),
     });
     return res.status(201).json({ user });
   } catch (err) {
@@ -295,6 +326,7 @@ app.patch('/api/admin/users/:id', requireAdmin, async (req, res) => {
     let user = userManager.updateUser(req.params.id, {
       maxSessions: body.maxSessions,
       disabled: body.disabled,
+      allowCustomPerf: body.allowCustomPerf,
     });
     if (typeof body.password === 'string' && body.password.trim()) {
       user = userManager.changePassword(req.params.id, null, body.password, { force: true });
@@ -303,6 +335,19 @@ app.patch('/api/admin/users/:id', requireAdmin, async (req, res) => {
       await sessionManager.stopAllSessions(req.params.id);
     }
     return res.json({ user });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/users/:id/stop-all', requireAdmin, async (req, res) => {
+  try {
+    const target = userManager.getUserById(req.params.id);
+    if (!target) {
+      return res.status(404).json({ error: 'Không tìm thấy tài khoản' });
+    }
+    await sessionManager.stopAllSessions(req.params.id);
+    return res.json({ ok: true });
   } catch (err) {
     return res.status(400).json({ error: err.message });
   }
@@ -341,9 +386,10 @@ app.post('/api/jars/upload', upload.single('jar'), (req, res) => {
   }
   try {
     const isAdmin = req.user.role === 'admin';
+    const wantsShared = isAdmin && !(req.body && req.body.shared === 'false');
     const jar = jarManager.saveUploadedJar(req.file.path, req.file.originalname, {
-      ownerId: isAdmin ? null : req.user.id,
-      shared: isAdmin,
+      ownerId: wantsShared ? null : req.user.id,
+      shared: wantsShared,
     });
     return res.status(201).json({ jar });
   } catch (err) {
@@ -442,7 +488,7 @@ app.post('/api/sessions', (req, res) => {
     const session = sessionManager.createSession(body, req.user);
     return res.status(201).json({ session });
   } catch (err) {
-    return res.status(400).json({ error: err.message });
+    return res.status(err.statusCode || 400).json({ error: err.message });
   }
 });
 
@@ -460,7 +506,7 @@ app.post('/api/sessions/start-all', async (req, res) => {
     const sessions = await sessionManager.startAllSessions(req.user.id);
     return res.json({ sessions });
   } catch (err) {
-    return res.status(400).json({ error: err.message });
+    return res.status(err.statusCode || 400).json({ error: err.message });
   }
 });
 
@@ -478,7 +524,7 @@ app.patch('/api/sessions/:id', (req, res) => {
     const session = sessionManager.updateSession(req.params.id, body, req.user);
     return res.json({ session });
   } catch (err) {
-    return res.status(400).json({ error: err.message });
+    return res.status(err.statusCode || 400).json({ error: err.message });
   }
 });
 
@@ -500,7 +546,7 @@ app.post('/api/sessions/:id/start', async (req, res) => {
     const session = await sessionManager.startSession(req.params.id);
     return res.json({ session });
   } catch (err) {
-    return res.status(400).json({ error: err.message });
+    return res.status(err.statusCode || 400).json({ error: err.message });
   }
 });
 
@@ -523,7 +569,7 @@ app.post('/api/sessions/:id/restart', async (req, res) => {
     const session = await sessionManager.restartSession(req.params.id);
     return res.json({ session });
   } catch (err) {
-    return res.status(400).json({ error: err.message });
+    return res.status(err.statusCode || 400).json({ error: err.message });
   }
 });
 
@@ -604,17 +650,22 @@ server.on('upgrade', (req, socket, head) => {
   }
 
   wss.handleUpgrade(req, socket, head, (ws) => {
-    wss.emit('connection', ws, req, sessionId);
+    wss.emit('connection', ws, req, sessionId, user);
   });
 });
 
-wss.on('connection', (ws, req, sessionId) => {
+wss.on('connection', (ws, req, sessionId, user) => {
   sessionManager.attachViewer(sessionId, ws);
 
   ws.on('message', (data) => {
     try {
+      const currentUser = user ? userManager.getUserById(user.id) : null;
+      if (!currentUser || currentUser.disabled) {
+        ws.close();
+        return;
+      }
       const msg = JSON.parse(data.toString('utf8'));
-      sessionManager.sendInput(sessionId, msg);
+      sessionManager.sendInput(sessionId, msg, currentUser);
     } catch (_) {
     }
   });

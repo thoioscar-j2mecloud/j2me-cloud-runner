@@ -38,6 +38,8 @@ class UserManager {
     const defaults = {
       allowPublicRegister: true,
       defaultMaxSessions: 4,
+      minFreeRamMb: 512,
+      maxRamUsagePercent: 90,
     };
     try {
       if (fs.existsSync(this.settingsFile)) {
@@ -46,6 +48,8 @@ class UserManager {
           return {
             allowPublicRegister: parsed.allowPublicRegister !== false,
             defaultMaxSessions: clampInt(parsed.defaultMaxSessions, 1, 100, defaults.defaultMaxSessions),
+            minFreeRamMb: clampInt(parsed.minFreeRamMb, 0, 32768, defaults.minFreeRamMb),
+            maxRamUsagePercent: clampInt(parsed.maxRamUsagePercent, 50, 100, defaults.maxRamUsagePercent),
           };
         }
       }
@@ -111,6 +115,7 @@ class UserManager {
       username: 'admin',
       role: 'admin',
       maxSessions: 50,
+      allowCustomPerf: true,
       disabled: false,
       tokenVersion: 1,
       mustChangePassword: !envPass,
@@ -138,6 +143,12 @@ class UserManager {
     if (patch.defaultMaxSessions !== undefined) {
       this.settings.defaultMaxSessions = clampInt(patch.defaultMaxSessions, 1, 100, this.settings.defaultMaxSessions);
     }
+    if (patch.minFreeRamMb !== undefined) {
+      this.settings.minFreeRamMb = clampInt(patch.minFreeRamMb, 0, 32768, this.settings.minFreeRamMb);
+    }
+    if (patch.maxRamUsagePercent !== undefined) {
+      this.settings.maxRamUsagePercent = clampInt(patch.maxRamUsagePercent, 50, 100, this.settings.maxRamUsagePercent);
+    }
     this._saveSettings();
     return this.getSettings();
   }
@@ -149,6 +160,7 @@ class UserManager {
       username: u.username,
       role: u.role,
       maxSessions: u.maxSessions,
+      allowCustomPerf: u.role === 'admin' ? true : Boolean(u.allowCustomPerf),
       disabled: Boolean(u.disabled),
       mustChangePassword: Boolean(u.mustChangePassword),
       createdAt: u.createdAt,
@@ -172,7 +184,7 @@ class UserManager {
     return found ? this.sanitizeUser(found) : null;
   }
 
-  createUser({ username, password, role = 'user', maxSessions } = {}) {
+  createUser({ username, password, role = 'user', maxSessions, allowCustomPerf = false } = {}) {
     const cleanName = String(username || '').trim();
     if (!USERNAME_RE.test(cleanName)) {
       throw new Error('Tên đăng nhập phải dài 3–30 ký tự (chữ, số, ., _, -)');
@@ -196,6 +208,7 @@ class UserManager {
       username: cleanName,
       role: cleanRole,
       maxSessions: limit,
+      allowCustomPerf: cleanRole === 'admin' ? true : Boolean(allowCustomPerf),
       disabled: false,
       tokenVersion: 1,
       mustChangePassword: false,
@@ -242,13 +255,16 @@ class UserManager {
     return this.sanitizeUser(user);
   }
 
-  updateUser(userId, { maxSessions, disabled } = {}) {
+  updateUser(userId, { maxSessions, disabled, allowCustomPerf } = {}) {
     const user = this.users.find((u) => u.id === userId);
     if (!user) {
       throw new Error('Không tìm thấy tài khoản');
     }
     if (maxSessions !== undefined) {
       user.maxSessions = clampInt(maxSessions, 1, 200, user.maxSessions);
+    }
+    if (allowCustomPerf !== undefined && user.role !== 'admin') {
+      user.allowCustomPerf = Boolean(allowCustomPerf);
     }
     if (disabled !== undefined) {
       const nextDisabled = Boolean(disabled);

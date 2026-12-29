@@ -27,12 +27,25 @@
     user: null,
     allowPublicRegister: true,
     requireProxy: true,
+    allowCustomPerf: false,
+    serverRam: null,
+    expandedAdminUsers: new Set(),
     pollTimer: null,
     pendingFrameBlob: null,
     isDecodingFrame: false,
   };
 
   const els = {
+    serverRamBanner: document.getElementById('serverRamBanner'),
+    lockedPerfBadge: document.getElementById('lockedPerfBadge'),
+    customPerfModalFields: document.getElementById('customPerfModalFields'),
+    lockedPerfModalNotice: document.getElementById('lockedPerfModalNotice'),
+    modalSharedJarList: document.getElementById('modalSharedJarList'),
+    sharedJarsModalSection: document.getElementById('sharedJarsModalSection'),
+    adminShareJarWrap: document.getElementById('adminShareJarWrap'),
+    chkUploadJarShared: document.getElementById('chkUploadJarShared'),
+    inpAdminMinFreeRamMb: document.getElementById('inpAdminMinFreeRamMb'),
+    inpAdminMaxRamPct: document.getElementById('inpAdminMaxRamPct'),
     authOverlay: document.getElementById('authOverlay'),
     authTabLogin: document.getElementById('authTabLogin'),
     authTabRegister: document.getElementById('authTabRegister'),
@@ -257,15 +270,70 @@
     els.regError.classList.add('hidden');
   }
 
+  function applyPerfUi() {
+    const canCustom = Boolean(state.allowCustomPerf);
+    els.selectOptPreset.classList.toggle('hidden', !canCustom);
+    els.lockedPerfBadge.classList.toggle('hidden', canCustom);
+    els.customPerfModalFields.classList.toggle('hidden', !canCustom);
+    els.lockedPerfModalNotice.classList.toggle('hidden', canCustom);
+
+    const prevFpsVal = els.selectFpsProfile.value;
+    if (canCustom) {
+      const fullOpts = [
+        ['24/4', 'FPS 24 / Ngầm 4'],
+        ['30/5', 'FPS 30 / Ngầm 5'],
+        ['25/4', 'FPS 25 / Ngầm 4'],
+        ['20/6', 'FPS 20 / Ngầm 6'],
+        ['15/3', 'FPS 15 / Ngầm 3'],
+        ['60/10', 'FPS 60 / Ngầm 10'],
+      ];
+      els.selectFpsProfile.innerHTML = fullOpts
+        .map(([val, label]) => `<option value="${val}">${label}</option>`)
+        .join('');
+      els.selectFpsProfile.disabled = false;
+      if (fullOpts.some(([v]) => v === prevFpsVal)) {
+        els.selectFpsProfile.value = prevFpsVal;
+      }
+    } else {
+      els.selectFpsProfile.innerHTML = '<option value="24/4" selected>FPS 24 / Ngầm 4 (Tối ưu)</option>';
+      els.selectFpsProfile.value = '24/4';
+      els.selectFpsProfile.disabled = true;
+      els.sessMaxMem.value = 128;
+      els.sessActiveFps.value = 24;
+      els.sessIdleFps.value = 4;
+    }
+  }
+
+  function applyServerRamUi(ram) {
+    state.serverRam = ram || null;
+    const isFull = Boolean(ram && ram.isFull);
+    if (isFull && ram.reason) {
+      els.serverRamBanner.textContent = `⚠️ ${ram.reason}`;
+      els.serverRamBanner.classList.remove('hidden');
+    } else {
+      els.serverRamBanner.classList.add('hidden');
+    }
+    const btns = [els.btnOpenSessionModal, els.btnNewSessionMini, els.btnEmptyCreateSession];
+    for (const b of btns) {
+      if (!b) continue;
+      b.disabled = isFull;
+      b.title = isFull && ram.reason ? ram.reason : 'Tạo phiên treo mới';
+    }
+  }
+
   function applyUserUi(user) {
     state.user = user || null;
     const loggedIn = Boolean(user);
     const isAdmin = Boolean(user && user.role === 'admin');
+    state.allowCustomPerf = Boolean(user && (isAdmin || user.allowCustomPerf));
     els.btnLogout.classList.toggle('hidden', !loggedIn);
     els.btnChangePassword.classList.toggle('hidden', !loggedIn);
     els.userPill.classList.toggle('hidden', !loggedIn);
     els.btnOpenAdminModal.classList.toggle('hidden', !isAdmin);
     els.adminLocalJarSection.classList.toggle('hidden', !isAdmin);
+    if (els.adminShareJarWrap) {
+      els.adminShareJarWrap.classList.toggle('hidden', !isAdmin);
+    }
     els.lanUrlPill.classList.toggle('hidden', !isAdmin);
     if (user) {
       els.userPill.textContent = `👤 ${user.username}${isAdmin ? ' (Admin)' : ''}`;
@@ -273,6 +341,7 @@
         toast('Admin đang dùng mật khẩu mặc định (admin123) — hãy bấm 🔑 Đổi MK ngay!', 'error');
       }
     }
+    applyPerfUi();
   }
 
   async function init() {
@@ -310,6 +379,13 @@
     if (health.requireProxy !== undefined) {
       state.requireProxy = Boolean(health.requireProxy);
     }
+    if (health.allowCustomPerf !== undefined) {
+      const nextCustom = Boolean(health.allowCustomPerf);
+      if (nextCustom !== state.allowCustomPerf) {
+        state.allowCustomPerf = nextCustom;
+        applyPerfUi();
+      }
+    }
 
     updateHealthHeader(health);
 
@@ -328,6 +404,9 @@
     if (!els.sessionModal.classList.contains('hidden')) {
       populateProxySelect(els.sessProxyId, els.sessProxyId.value);
     }
+    if (!els.jarModal.classList.contains('hidden')) {
+      renderSharedModalJars();
+    }
     if (state.view === 'grid') {
       renderGrid();
     }
@@ -345,10 +424,19 @@
     }
     const rssPart = health.totalSessionRssMb ? ` · Acc ${health.totalSessionRssMb} MB` : '';
     if (health.memory) {
-      els.serverStatsText.textContent = `RAM trống ${health.memory.freeMb} MB / ${health.memory.totalMb} MB${rssPart}`;
+      const guard = health.serverRam ? ` (${health.serverRam.usedPct}%/${health.serverRam.maxRamUsagePercent}%)` : '';
+      els.serverStatsText.textContent = `RAM trống ${health.memory.freeMb} MB / ${health.memory.totalMb} MB${guard}${rssPart}`;
     } else {
       els.serverStatsText.textContent = `Tối đa ${health.maxSessions || '?'} acc · ${health.runningCount || 0} đang treo${rssPart}`;
     }
+    if (health.allowCustomPerf !== undefined) {
+      const nextCustom = Boolean(health.allowCustomPerf);
+      if (nextCustom !== state.allowCustomPerf) {
+        state.allowCustomPerf = nextCustom;
+        applyPerfUi();
+      }
+    }
+    applyServerRamUi(health.serverRam || null);
   }
 
   function stopPolling() {
@@ -510,38 +598,50 @@
     if (state.jars.length === 0) {
       els.jarList.innerHTML = '<div class="muted small">Chưa có file .jar nào.</div>';
     } else {
-      for (const j of state.jars) {
-        const canDel = state.user && (state.user.role === 'admin' || (j.ownerId && j.ownerId === state.user.id));
-        const card = document.createElement('div');
-        card.className = 'list-card';
-        card.innerHTML = `
-          <div class="card-top">
-            <div class="card-title-row">
-              ${j.iconDataUrl
-                ? `<img class="jar-icon" src="${j.iconDataUrl}" alt="">`
-                : `<div class="jar-icon-placeholder">J</div>`}
-              <span class="card-name" title="${escapeHtml(j.originalName)}">${escapeHtml(j.midletName)}</span>
+      const renderJarGroup = (title, items) => {
+        if (!items.length) return;
+        const hdr = document.createElement('div');
+        hdr.className = 'jar-group-title';
+        hdr.textContent = title;
+        els.jarList.appendChild(hdr);
+        for (const j of items) {
+          const canDel = state.user && (state.user.role === 'admin' || (j.ownerId && j.ownerId === state.user.id));
+          const card = document.createElement('div');
+          card.className = 'list-card';
+          card.innerHTML = `
+            <div class="card-top">
+              <div class="card-title-row">
+                ${j.iconDataUrl
+                  ? `<img class="jar-icon" src="${j.iconDataUrl}" alt="">`
+                  : `<div class="jar-icon-placeholder">J</div>`}
+                <span class="card-name" title="${escapeHtml(j.originalName)}">${escapeHtml(j.midletName)}</span>
+              </div>
+              <span class="muted small">v${escapeHtml(j.midletVersion)}</span>
             </div>
-            <span class="muted small">v${escapeHtml(j.midletVersion)}</span>
-          </div>
-          <div class="card-meta">
-            <span>${escapeHtml(j.originalName)}</span>
-            <span>${formatBytes(j.size)}</span>
-          </div>
-          <div class="card-actions">
-            <button class="btn btn-sm btn-primary" style="flex:1" data-jar-create="${j.id}">+ Treo file này</button>
-            ${canDel
-              ? `<button class="btn btn-sm btn-ghost danger-text" data-jar-delete="${j.id}" title="Xóa file">🗑</button>`
-              : `<span class="usage-badge" title="Game dùng chung">Chung</span>`}
-          </div>
-        `;
-        card.querySelector('[data-jar-create]').addEventListener('click', () => openSessionModal(j.id));
-        const delBtn = card.querySelector('[data-jar-delete]');
-        if (delBtn) {
-          delBtn.addEventListener('click', () => deleteJar(j.id));
+            <div class="card-meta">
+              <span>${escapeHtml(j.originalName)}</span>
+              <span>${formatBytes(j.size)}</span>
+            </div>
+            <div class="card-actions">
+              <button class="btn btn-sm btn-primary" style="flex:1" data-jar-create="${j.id}">+ Treo file này</button>
+              ${canDel
+                ? `<button class="btn btn-sm btn-ghost danger-text" data-jar-delete="${j.id}" title="Xóa file">🗑</button>`
+                : `<span class="usage-badge" title="Game có sẵn do Admin cung cấp">Admin</span>`}
+            </div>
+          `;
+          card.querySelector('[data-jar-create]').addEventListener('click', () => openSessionModal(j.id));
+          const delBtn = card.querySelector('[data-jar-delete]');
+          if (delBtn) {
+            delBtn.addEventListener('click', () => deleteJar(j.id));
+          }
+          els.jarList.appendChild(card);
         }
-        els.jarList.appendChild(card);
-      }
+      };
+
+      const sharedJars = state.jars.filter((j) => j.shared || !j.ownerId);
+      const privateJars = state.jars.filter((j) => !j.shared && j.ownerId);
+      renderJarGroup('⭐ Bản có sẵn (Admin)', sharedJars);
+      renderJarGroup('📁 Bản riêng của bạn', privateJars);
     }
   }
 
@@ -656,9 +756,13 @@
     if (Array.from(els.selectResolution.options).some((o) => o.value === resKey)) {
       els.selectResolution.value = resKey;
     }
-    const fpsKey = `${s.activeFps}/${s.idleFps}`;
-    if (Array.from(els.selectFpsProfile.options).some((o) => o.value === fpsKey)) {
-      els.selectFpsProfile.value = fpsKey;
+    if (!state.allowCustomPerf) {
+      els.selectFpsProfile.value = '24/4';
+    } else {
+      const fpsKey = `${s.activeFps}/${s.idleFps}`;
+      if (Array.from(els.selectFpsProfile.options).some((o) => o.value === fpsKey)) {
+        els.selectFpsProfile.value = fpsKey;
+      }
     }
     populateProxySelect(els.selectSessionProxy, s.proxyId);
     els.chkAutoRestart.checked = Boolean(s.autoRestart);
@@ -1211,19 +1315,35 @@
   }
 
   function openSessionModal(preselectJarId = null) {
+    if (state.serverRam && state.serverRam.isFull) {
+      toast(state.serverRam.reason || 'Máy chủ đang đầy RAM, tạm khóa tạo phiên mới', 'error');
+      return;
+    }
     els.sessionModalError.classList.add('hidden');
     els.sessJarId.innerHTML = '';
     if (state.jars.length === 0) {
-      toast('Hãy Upload hoặc Import ít nhất 1 file .JAR trước', 'error');
+      toast('Hãy Upload hoặc chọn ít nhất 1 file .JAR trước', 'error');
       openJarModal();
       return;
     }
-    for (const j of state.jars) {
-      const opt = document.createElement('option');
-      opt.value = j.id;
-      opt.textContent = `${j.midletName} (${j.originalName})`;
-      els.sessJarId.appendChild(opt);
-    }
+
+    const sharedJars = state.jars.filter((j) => j.shared || !j.ownerId);
+    const privateJars = state.jars.filter((j) => !j.shared && j.ownerId);
+    const appendGroup = (label, items) => {
+      if (!items.length) return;
+      const grp = document.createElement('optgroup');
+      grp.label = label;
+      for (const j of items) {
+        const opt = document.createElement('option');
+        opt.value = j.id;
+        opt.textContent = `${j.midletName} (${j.originalName})`;
+        grp.appendChild(opt);
+      }
+      els.sessJarId.appendChild(grp);
+    };
+    appendGroup('⭐ Bản có sẵn (Admin)', sharedJars);
+    appendGroup('📁 Bản riêng của bạn', privateJars);
+
     if (preselectJarId) {
       els.sessJarId.value = preselectJarId;
     }
@@ -1233,11 +1353,42 @@
     populateProxySelect(els.sessProxyId, '');
     els.sessOptPreset.value = 'eco';
     applyModalPreset('eco');
+    applyPerfUi();
     els.sessionModal.classList.remove('hidden');
+  }
+
+  function renderSharedModalJars() {
+    if (!els.modalSharedJarList) return;
+    const sharedJars = state.jars.filter((j) => j.shared || !j.ownerId);
+    els.modalSharedJarList.innerHTML = '';
+    if (sharedJars.length === 0) {
+      els.modalSharedJarList.innerHTML = '<div class="muted small">Chưa có bản .JAR dùng chung nào từ Admin.</div>';
+      return;
+    }
+    for (const j of sharedJars) {
+      const card = document.createElement('div');
+      card.className = 'active-row';
+      card.innerHTML = `
+        <div class="active-row-info">
+          <span class="active-row-name">${escapeHtml(j.midletName)} <span class="muted small">v${escapeHtml(j.midletVersion)}</span></span>
+          <span class="active-row-sub">${escapeHtml(j.originalName)} · ${formatBytes(j.size)}</span>
+        </div>
+        <button type="button" class="btn btn-xs btn-primary">+ Treo ngay</button>
+      `;
+      card.querySelector('button').addEventListener('click', () => {
+        els.jarModal.classList.add('hidden');
+        openSessionModal(j.id);
+      });
+      els.modalSharedJarList.appendChild(card);
+    }
   }
 
   function openJarModal() {
     els.jarModalError.classList.add('hidden');
+    if (els.chkUploadJarShared) {
+      els.chkUploadJarShared.checked = Boolean(state.user && state.user.role === 'admin');
+    }
+    renderSharedModalJars();
     els.jarModal.classList.remove('hidden');
   }
 
@@ -1526,6 +1677,9 @@
     if (!file) return;
     els.jarModalError.classList.add('hidden');
     const fd = new FormData();
+    if (state.user && state.user.role === 'admin' && els.chkUploadJarShared) {
+      fd.append('shared', els.chkUploadJarShared.checked ? 'true' : 'false');
+    }
     fd.append('jar', file);
     try {
       const data = await api('/api/jars/upload', { method: 'POST', body: fd });
@@ -1694,10 +1848,18 @@
   async function loadAdminOverview() {
     const data = await api('/api/admin/overview');
     const sys = data.system;
+    const ram = sys.ramStatus || {};
+    const fullBadge = ram.isFull ? ' · ⚠️ ĐANG ĐẦY RAM (ĐÃ KHÓA TẠO MỚI)' : '';
     els.adminStatsBar.textContent =
-      `Hệ thống: RAM trống ${sys.freeMb}/${sys.totalMb} MB · Acc ăn ${sys.totalSessionRssMb} MB · Đang treo ${sys.totalRunning}/${sys.totalSessions} acc · Tổng ${sys.totalProxies} proxy`;
+      `Hệ thống: RAM trống ${sys.freeMb}/${sys.totalMb} MB (${sys.usedPct || 0}% · ngưỡng ${ram.minFreeRamMb ?? 512}MB / ${ram.maxRamUsagePercent ?? 90}%)${fullBadge} · Acc ăn ${sys.totalSessionRssMb} MB · Đang treo ${sys.totalRunning}/${sys.totalSessions} tab · Tổng ${sys.totalProxies} proxy`;
     els.chkAdminAllowRegister.checked = Boolean(data.settings.allowPublicRegister);
     els.inpAdminDefaultMaxSessions.value = data.settings.defaultMaxSessions || 4;
+    if (els.inpAdminMinFreeRamMb) {
+      els.inpAdminMinFreeRamMb.value = data.settings.minFreeRamMb !== undefined ? data.settings.minFreeRamMb : 512;
+    }
+    if (els.inpAdminMaxRamPct) {
+      els.inpAdminMaxRamPct.value = data.settings.maxRamUsagePercent !== undefined ? data.settings.maxRamUsagePercent : 90;
+    }
     renderAdminUsers(data.users || []);
   }
 
@@ -1713,16 +1875,23 @@
       const isMainAdmin = u.id === 'usr_admin';
       const isSelf = state.user && state.user.id === u.id;
       const roleBadge = u.role === 'admin' ? '<span class="proto-badge">ADMIN</span>' : '<span class="proto-badge proto-http">KHÁCH</span>';
-      const statusTxt = u.disabled ? '<span class="badge badge-stopped">Đã khóa</span>' : '';
+      const statusTxt = u.disabled ? '<span class="badge badge-stopped">Đã chặn</span>' : '';
+      const perfBadge = u.role === 'admin' || u.allowCustomPerf
+        ? '<span class="usage-badge" style="color:#86efac;border-color:rgba(34,197,94,0.35)">🎛 Tự chỉnh FPS/RAM</span>'
+        : '<span class="usage-badge">⚡ Khóa 24/4 · 128MB</span>';
       const lastLogin = u.lastLoginAt ? formatClock(u.lastLoginAt) : 'Chưa từng';
+      const isExpanded = state.expandedAdminUsers.has(u.id);
+      const userTabs = Array.isArray(u.sessions) ? u.sessions : [];
+
       row.innerHTML = `
         <div class="proxy-item-main">
           <div class="proxy-item-top">
             ${roleBadge}
             <strong>${escapeHtml(u.username)}</strong>
             ${statusTxt}
-            <span class="usage-badge">${u.runningCount}/${u.sessionCount} acc (max ${u.maxSessions})</span>
+            <span class="usage-badge">${u.runningCount}/${u.sessionCount} tab (max ${u.maxSessions})</span>
             <span class="usage-badge">${u.proxyCount} proxy</span>
+            ${perfBadge}
           </div>
           <div class="proxy-item-sub">
             <span>RAM acc: ${u.totalRssMb} MB</span>
@@ -1730,15 +1899,122 @@
           </div>
         </div>
         <div class="admin-user-actions">
-          <input type="number" min="1" max="200" value="${u.maxSessions}" data-usr-max="${u.id}" style="width:62px;padding:4px 6px;font-size:12px" title="Giới hạn acc" />
+          <input type="number" min="1" max="200" value="${u.maxSessions}" data-usr-max="${u.id}" style="width:60px;padding:4px 6px;font-size:12px" title="Giới hạn tab/acc" />
           <button type="button" class="btn btn-xs btn-secondary" data-usr-save="${u.id}">Lưu max</button>
+          <button type="button" class="btn btn-xs btn-secondary" data-usr-tabs="${u.id}">📺 Xem tab (${u.sessionCount})</button>
+          ${u.runningCount > 0 ? `<button type="button" class="btn btn-xs btn-danger" data-usr-stopall="${u.id}">■ Dừng hết tab</button>` : ''}
+          ${u.role !== 'admin'
+            ? `<button type="button" class="btn btn-xs ${u.allowCustomPerf ? 'btn-secondary' : 'btn-primary'}" data-usr-perf="${u.id}">${u.allowCustomPerf ? 'Khóa FPS/RAM' : 'Mở FPS/RAM'}</button>`
+            : ''}
           <button type="button" class="btn btn-xs btn-secondary" data-usr-pass="${u.id}">Đặt lại MK</button>
           ${!isMainAdmin && !isSelf
-            ? `<button type="button" class="btn btn-xs ${u.disabled ? 'btn-success' : 'btn-danger'}" data-usr-lock="${u.id}">${u.disabled ? 'Mở khóa' : 'Khóa'}</button>
-               <button type="button" class="btn btn-xs btn-ghost danger-text" data-usr-del="${u.id}" title="Xóa tài khoản và toàn bộ phiên/proxy">🗑</button>`
+            ? `<button type="button" class="btn btn-xs ${u.disabled ? 'btn-success' : 'btn-danger'}" data-usr-lock="${u.id}">${u.disabled ? '✅ Mở chặn' : '🚫 Chặn'}</button>
+               <button type="button" class="btn btn-xs btn-ghost danger-text" data-usr-del="${u.id}" title="Xóa tài khoản và toàn bộ tab/proxy">🗑</button>`
             : ''}
         </div>
+        <div class="admin-tabs-drawer ${isExpanded ? '' : 'hidden'}" data-usr-drawer="${u.id}"></div>
       `;
+
+      const drawer = row.querySelector(`[data-usr-drawer="${u.id}"]`);
+      const renderDrawer = () => {
+        drawer.innerHTML = '';
+        if (userTabs.length === 0) {
+          drawer.innerHTML = '<div class="muted small">Khách này chưa tạo tab treo nào.</div>';
+          return;
+        }
+        for (const tab of userTabs) {
+          const tRow = document.createElement('div');
+          tRow.className = 'admin-tab-item';
+          const memTxt = tab.rssMb ? `~${tab.rssMb}MB` : `${tab.maxMemMb}MB`;
+          const upTxt = tab.status === 'running' ? ` · ${formatUptime(tab.uptimeMs)}` : '';
+          tRow.innerHTML = `
+            <div class="admin-tab-info">
+              <div><span class="${statusBadgeClass(tab.status)}">${statusLabel(tab.status)}</span> <strong>${escapeHtml(tab.name)}</strong> <span class="muted">(${escapeHtml(tab.jarName)})</span></div>
+              <div class="muted">${tab.width}×${tab.height} · ${tab.activeFps}/${tab.idleFps} FPS · ${memTxt}${upTxt} · 🌐 ${escapeHtml((tab.proxyLabel || '') + (tab.proxyExitIp ? ` → ${tab.proxyExitIp}` : ''))}</div>
+            </div>
+            <div class="admin-user-actions">
+              ${tab.status !== 'stopped' ? `<button type="button" class="btn btn-xs btn-danger" data-tab-stop="${tab.id}">■ Dừng</button>` : ''}
+              <button type="button" class="btn btn-xs btn-ghost danger-text" data-tab-del="${tab.id}">🗑 Xóa</button>
+            </div>
+          `;
+          const stopTabBtn = tRow.querySelector('[data-tab-stop]');
+          if (stopTabBtn) {
+            stopTabBtn.addEventListener('click', async () => {
+              try {
+                await api(`/api/sessions/${tab.id}/stop`, { method: 'POST' });
+                toast(`Đã dừng tab "${tab.name}"`);
+                await loadAdminOverview();
+                await loadAllData();
+              } catch (err) {
+                toast(err.message, 'error');
+              }
+            });
+          }
+          tRow.querySelector('[data-tab-del]').addEventListener('click', async () => {
+            if (!confirm(`Xóa hẳn tab "${tab.name}" của khách "${u.username}"?`)) return;
+            try {
+              await api(`/api/sessions/${tab.id}`, { method: 'DELETE' });
+              toast(`Đã xóa tab "${tab.name}"`);
+              await loadAdminOverview();
+              await loadAllData();
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          });
+          drawer.appendChild(tRow);
+        }
+      };
+      if (isExpanded) {
+        renderDrawer();
+      }
+
+      row.querySelector('[data-usr-tabs]').addEventListener('click', () => {
+        if (state.expandedAdminUsers.has(u.id)) {
+          state.expandedAdminUsers.delete(u.id);
+          drawer.classList.add('hidden');
+        } else {
+          state.expandedAdminUsers.add(u.id);
+          renderDrawer();
+          drawer.classList.remove('hidden');
+        }
+      });
+
+      const stopAllUserBtn = row.querySelector('[data-usr-stopall]');
+      if (stopAllUserBtn) {
+        stopAllUserBtn.addEventListener('click', async () => {
+          if (!confirm(`Dừng toàn bộ tab đang treo của "${u.username}"?`)) return;
+          try {
+            await api(`/api/admin/users/${u.id}/stop-all`, { method: 'POST' });
+            toast(`Đã dừng hết tab của ${u.username}`);
+            await loadAdminOverview();
+            await loadAllData();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+      }
+
+      const perfBtn = row.querySelector('[data-usr-perf]');
+      if (perfBtn) {
+        perfBtn.addEventListener('click', async () => {
+          try {
+            const nextPerf = !u.allowCustomPerf;
+            await api(`/api/admin/users/${u.id}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ allowCustomPerf: nextPerf }),
+            });
+            toast(
+              nextPerf
+                ? `Đã mở quyền chỉnh FPS/RAM cho ${u.username}`
+                : `Đã khóa ${u.username} về chế độ tối ưu 24/4 FPS · 128MB`,
+              'success'
+            );
+            await loadAdminOverview();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+      }
 
       row.querySelector('[data-usr-save]').addEventListener('click', async () => {
         const val = Number(row.querySelector('[data-usr-max]').value);
@@ -1777,7 +2053,7 @@
               method: 'PATCH',
               body: JSON.stringify({ disabled: !u.disabled }),
             });
-            toast(!u.disabled ? `Đã khóa & dừng các acc của ${u.username}` : `Đã mở khóa ${u.username}`, 'success');
+            toast(!u.disabled ? `Đã chặn & dừng toàn bộ tab của ${u.username}` : `Đã mở chặn ${u.username}`, 'success');
             await loadAdminOverview();
           } catch (err) {
             toast(err.message, 'error');
@@ -1788,7 +2064,7 @@
       const delBtn = row.querySelector('[data-usr-del]');
       if (delBtn) {
         delBtn.addEventListener('click', async () => {
-          if (!confirm(`Xóa hẳn tài khoản "${u.username}" cùng toàn bộ Proxy và ${u.sessionCount} phiên treo của khách này?`)) return;
+          if (!confirm(`Xóa hẳn tài khoản "${u.username}" cùng toàn bộ Proxy và ${u.sessionCount} tab treo của khách này?`)) return;
           try {
             await api(`/api/admin/users/${u.id}`, { method: 'DELETE' });
             toast(`Đã xóa tài khoản ${u.username}`);
@@ -1821,10 +2097,14 @@
         body: JSON.stringify({
           allowPublicRegister: els.chkAdminAllowRegister.checked,
           defaultMaxSessions: Number(els.inpAdminDefaultMaxSessions.value),
+          minFreeRamMb: els.inpAdminMinFreeRamMb ? Number(els.inpAdminMinFreeRamMb.value) : 512,
+          maxRamUsagePercent: els.inpAdminMaxRamPct ? Number(els.inpAdminMaxRamPct.value) : 90,
         }),
       });
       state.allowPublicRegister = res.settings.allowPublicRegister;
-      toast('Đã lưu cài đặt đăng ký & hạn mức mặc định', 'success');
+      toast('Đã lưu cài đặt hệ thống & ngưỡng RAM', 'success');
+      await loadAdminOverview();
+      await loadAllData();
     } catch (err) {
       toast(err.message, 'error');
     }
