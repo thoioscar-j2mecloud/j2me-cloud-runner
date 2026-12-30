@@ -31,6 +31,7 @@
     serverRam: null,
     contact: { facebook: '', zalo: '', telegram: '', note: '' },
     expandedAdminUsers: new Set(),
+    expandedAdminProxyUsers: new Set(),
     pollTimer: null,
     pendingFrameBlob: null,
     isDecodingFrame: false,
@@ -89,7 +90,13 @@
     adminStatsBar: document.getElementById('adminStatsBar'),
     chkAdminAllowRegister: document.getElementById('chkAdminAllowRegister'),
     inpAdminDefaultMaxSessions: document.getElementById('inpAdminDefaultMaxSessions'),
+    inpAdminMaxAccountsPerIp: document.getElementById('inpAdminMaxAccountsPerIp'),
     btnAdminSaveSettings: document.getElementById('btnAdminSaveSettings'),
+    adminAddIpPolicyForm: document.getElementById('adminAddIpPolicyForm'),
+    inpAdminIpAddr: document.getElementById('inpAdminIpAddr'),
+    inpAdminIpMax: document.getElementById('inpAdminIpMax'),
+    adminIpError: document.getElementById('adminIpError'),
+    adminIpList: document.getElementById('adminIpList'),
     adminCreateUserForm: document.getElementById('adminCreateUserForm'),
     newClientUsername: document.getElementById('newClientUsername'),
     newClientPassword: document.getElementById('newClientPassword'),
@@ -265,6 +272,17 @@
     if (status === 'running') return 'badge badge-running';
     if (status === 'starting') return 'badge badge-starting';
     return 'badge badge-stopped';
+  }
+
+  function validatePasswordClient(pw, label = 'Mật khẩu') {
+    const str = String(pw || '');
+    if (str.length < 6 || str.length > 128) {
+      return `${label} phải dài từ 6 đến 128 ký tự`;
+    }
+    if (!/[a-zA-Z]/.test(str) || !/\d/.test(str)) {
+      return `${label} phải bao gồm cả chữ cái (a-z) và chữ số (0-9)`;
+    }
+    return null;
   }
 
   function formatSessionRam(s, info) {
@@ -499,12 +517,12 @@
       els.proxyCountLabel.textContent = String(state.proxies.length);
     }
     const ram = health.serverRam;
-    const limitTxt = ram && ram.maxTotalSessionRamMb > 0 ? `${ram.maxTotalSessionRamMb} MB` : 'Không giới hạn';
-    const ramPoolTxt = ram ? `Tổng RAM treo: ${ram.usedSessionRamMb} / ${limitTxt}` : '';
     if (health.memory) {
+      const limitTxt = ram && ram.maxTotalSessionRamMb > 0 ? `${ram.maxTotalSessionRamMb} MB` : 'Không giới hạn';
+      const ramPoolTxt = ram && ram.usedSessionRamMb !== undefined ? `Tổng RAM treo: ${ram.usedSessionRamMb} / ${limitTxt}` : '';
       els.serverStatsText.textContent = `${ramPoolTxt ? `${ramPoolTxt} · ` : ''}Máy trống ${health.memory.freeMb}/${health.memory.totalMb} MB`;
     } else {
-      els.serverStatsText.textContent = `Của bạn ${health.runningCount || 0}/${health.maxSessions || '?'} acc · ${ramPoolTxt || `Acc ${health.totalSessionRssMb || 0} MB`}`;
+      els.serverStatsText.textContent = `Đang treo ${health.runningCount || 0}/${health.maxSessions || '?'} acc · Chế độ treo ngầm 24/7`;
     }
     if (health.allowCustomPerf !== undefined) {
       const nextCustom = Boolean(health.allowCustomPerf);
@@ -1393,7 +1411,7 @@
 
   function openSessionModal(preselectJarId = null) {
     if (state.serverRam && state.serverRam.isFull) {
-      toast(state.serverRam.reason || 'Máy chủ đang đầy RAM, tạm khóa tạo phiên mới', 'error');
+      toast(state.serverRam.reason || 'Máy chủ hiện đang quá tải, tạm khóa tạo phiên mới. Vui lòng liên hệ Admin!', 'error');
       return;
     }
     els.sessionModalError.classList.add('hidden');
@@ -1853,6 +1871,12 @@
   els.registerForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     els.regError.classList.add('hidden');
+    const pwErr = validatePasswordClient(els.regPassword.value, 'Mật khẩu');
+    if (pwErr) {
+      els.regError.textContent = pwErr;
+      els.regError.classList.remove('hidden');
+      return;
+    }
     if (els.regPassword.value !== els.regPasswordConfirm.value) {
       els.regError.textContent = 'Mật khẩu nhập lại không khớp';
       els.regError.classList.remove('hidden');
@@ -1932,6 +1956,12 @@
   els.changePasswordForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     els.passwordModalError.classList.add('hidden');
+    const pwErr = validatePasswordClient(els.newPass.value, 'Mật khẩu mới');
+    if (pwErr) {
+      els.passwordModalError.textContent = pwErr;
+      els.passwordModalError.classList.remove('hidden');
+      return;
+    }
     if (els.newPass.value !== els.confirmNewPass.value) {
       els.passwordModalError.textContent = 'Mật khẩu mới nhập lại không khớp';
       els.passwordModalError.classList.remove('hidden');
@@ -1964,6 +1994,9 @@
       `Tổng RAM tất cả acc đang chạy: ${ram.usedSessionRamMb ?? sys.totalSessionRssMb} / ${limitTxt} (${ram.usedPct || 0}%)${fullBadge} · Đang treo ${sys.totalRunning}/${sys.totalSessions} tab · Tổng ${sys.totalProxies} proxy · Máy trống ${sys.freeMb}/${sys.totalMb} MB`;
     els.chkAdminAllowRegister.checked = Boolean(data.settings.allowPublicRegister);
     els.inpAdminDefaultMaxSessions.value = data.settings.defaultMaxSessions || 4;
+    if (els.inpAdminMaxAccountsPerIp) {
+      els.inpAdminMaxAccountsPerIp.value = data.settings.maxAccountsPerIp !== undefined ? data.settings.maxAccountsPerIp : 2;
+    }
     if (els.inpAdminMaxSessionRamMb) {
       els.inpAdminMaxSessionRamMb.value = data.settings.maxTotalSessionRamMb !== undefined ? data.settings.maxTotalSessionRamMb : 2048;
     }
@@ -1986,6 +2019,7 @@
       }
     }
     renderAdminUsers(data.users || []);
+    renderAdminIps(data.trackedIps || [], data.settings.maxAccountsPerIp !== undefined ? data.settings.maxAccountsPerIp : 2);
   }
 
   function renderAdminUsers(users) {
@@ -2006,7 +2040,13 @@
         : '<span class="usage-badge">⚡ Khóa 24/4 · 128MB</span>';
       const lastLogin = u.lastLoginAt ? formatClock(u.lastLoginAt) : 'Chưa từng';
       const isExpanded = state.expandedAdminUsers.has(u.id);
+      const isProxyExpanded = state.expandedAdminProxyUsers.has(u.id);
       const userTabs = Array.isArray(u.sessions) ? u.sessions : [];
+      const userProxies = Array.isArray(u.proxies) ? u.proxies : [];
+      const regIpTxt = u.registeredIp ? `<span>IP ĐK: <code>${escapeHtml(u.registeredIp)}</code></span>` : '';
+      const lastIpTxt = u.lastLoginIp && u.lastLoginIp !== u.registeredIp
+        ? `<span>IP gần nhất: <code>${escapeHtml(u.lastLoginIp)}</code></span>`
+        : '';
 
       row.innerHTML = `
         <div class="proxy-item-main">
@@ -2021,12 +2061,15 @@
           <div class="proxy-item-sub">
             <span>RAM acc: ${u.totalRssMb} MB</span>
             <span>Đăng nhập gần nhất: ${escapeHtml(lastLogin)}</span>
+            ${regIpTxt}
+            ${lastIpTxt}
           </div>
         </div>
         <div class="admin-user-actions">
           <input type="number" min="1" max="200" value="${u.maxSessions}" data-usr-max="${u.id}" style="width:60px;padding:4px 6px;font-size:12px" title="Giới hạn tab/acc" />
           <button type="button" class="btn btn-xs btn-secondary" data-usr-save="${u.id}">Lưu max</button>
           <button type="button" class="btn btn-xs btn-secondary" data-usr-tabs="${u.id}">📺 Xem tab (${u.sessionCount})</button>
+          <button type="button" class="btn btn-xs btn-secondary" data-usr-proxies="${u.id}">🌐 Xem proxy (${u.proxyCount})</button>
           ${u.runningCount > 0 ? `<button type="button" class="btn btn-xs btn-danger" data-usr-stopall="${u.id}">■ Dừng hết tab</button>` : ''}
           ${u.role !== 'admin'
             ? `<button type="button" class="btn btn-xs ${u.allowCustomPerf ? 'btn-secondary' : 'btn-primary'}" data-usr-perf="${u.id}">${u.allowCustomPerf ? 'Khóa FPS/RAM' : 'Mở FPS/RAM'}</button>`
@@ -2038,6 +2081,7 @@
             : ''}
         </div>
         <div class="admin-tabs-drawer ${isExpanded ? '' : 'hidden'}" data-usr-drawer="${u.id}"></div>
+        <div class="admin-tabs-drawer ${isProxyExpanded ? '' : 'hidden'}" data-usr-proxy-drawer="${u.id}"></div>
       `;
 
       const drawer = row.querySelector(`[data-usr-drawer="${u.id}"]`);
@@ -2104,6 +2148,161 @@
         }
       });
 
+      const proxyDrawer = row.querySelector(`[data-usr-proxy-drawer="${u.id}"]`);
+      const renderProxyDrawer = () => {
+        proxyDrawer.innerHTML = '';
+
+        const addRow = document.createElement('div');
+        addRow.className = 'admin-proxy-add-row';
+        addRow.innerHTML = `
+          <input type="text" data-adm-px-inp="${u.id}" placeholder="Gán proxy cho ${escapeHtml(u.username)} (ip:port:user:pass hoặc socks5://...)" />
+          <select data-adm-px-type="${u.id}">
+            <option value="socks5" selected>SOCKS5</option>
+            <option value="http">HTTP</option>
+            <option value="socks4">SOCKS4</option>
+          </select>
+          <button type="button" class="btn btn-xs btn-primary" data-adm-px-add="${u.id}">+ Gán proxy</button>
+          ${userProxies.length > 0 ? `<button type="button" class="btn btn-xs btn-secondary" data-adm-px-chkall="${u.id}">🔍 Test hết</button>` : ''}
+          ${userProxies.length > 0 ? `<button type="button" class="btn btn-xs btn-danger" data-adm-px-delall="${u.id}">🗑 Xóa hết proxy</button>` : ''}
+        `;
+
+        addRow.querySelector(`[data-adm-px-add="${u.id}"]`).addEventListener('click', async () => {
+          const inp = addRow.querySelector(`[data-adm-px-inp="${u.id}"]`);
+          const sel = addRow.querySelector(`[data-adm-px-type="${u.id}"]`);
+          const text = inp.value.trim();
+          if (!text) return;
+          try {
+            const res = await api(`/api/admin/users/${u.id}/proxies`, {
+              method: 'POST',
+              body: JSON.stringify({ text, defaultType: sel.value }),
+            });
+            inp.value = '';
+            toast(`Đã thêm ${res.added.length}, cập nhật ${res.updated.length} proxy cho ${u.username}`, 'success');
+            await loadAdminOverview();
+            await loadAllData();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+
+        const chkAllBtn = addRow.querySelector(`[data-adm-px-chkall="${u.id}"]`);
+        if (chkAllBtn) {
+          chkAllBtn.addEventListener('click', async () => {
+            chkAllBtn.disabled = true;
+            chkAllBtn.textContent = '⏳...';
+            try {
+              await api(`/api/admin/users/${u.id}/proxies/check-all`, { method: 'POST', body: '{}' });
+              toast(`Đã kiểm tra xong proxy của ${u.username}`, 'success');
+              await loadAdminOverview();
+            } catch (err) {
+              toast(err.message, 'error');
+            } finally {
+              chkAllBtn.disabled = false;
+              chkAllBtn.textContent = '🔍 Test hết';
+            }
+          });
+        }
+
+        const delAllBtn = addRow.querySelector(`[data-adm-px-delall="${u.id}"]`);
+        if (delAllBtn) {
+          delAllBtn.addEventListener('click', async () => {
+            if (!confirm(`Xóa toàn bộ ${userProxies.length} proxy của "${u.username}"? (Các tab đang dùng proxy này sẽ dừng ngay)`)) return;
+            try {
+              await api(`/api/admin/users/${u.id}/proxies`, { method: 'DELETE' });
+              toast(`Đã xóa toàn bộ proxy của ${u.username}`);
+              await loadAdminOverview();
+              await loadAllData();
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          });
+        }
+
+        proxyDrawer.appendChild(addRow);
+
+        if (userProxies.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'muted small';
+          empty.textContent = 'Khách này chưa thêm proxy nào.';
+          proxyDrawer.appendChild(empty);
+          return;
+        }
+
+        for (const p of userProxies) {
+          const pRow = document.createElement('div');
+          pRow.className = 'admin-tab-item';
+          const protoClass = p.type === 'http' ? 'proto-http' : (p.type === 'socks4' ? 'proto-socks4' : '');
+          let chkTxt = '<span class="muted">Chưa kiểm tra</span>';
+          if (p.lastCheck) {
+            const c = p.lastCheck;
+            const ipTxt = c.exitIp ? `Exit: <strong>${escapeHtml(c.exitIp)}</strong> (${c.latencyMs}ms)` : 'Không lấy được IP';
+            const portTxt = c.gamePortOk
+              ? `<span style="color:#4ade80">✅ 19128 (${c.gamePortMs}ms)</span>`
+              : `<span style="color:#f87171">❌ Lỗi cổng 19128</span>`;
+            chkTxt = `${ipTxt} · ${portTxt}`;
+          }
+          pRow.innerHTML = `
+            <div class="admin-tab-info">
+              <div>
+                <span class="proto-badge ${protoClass}">${escapeHtml(p.type)}</span>
+                <strong>${escapeHtml(p.host)}:${p.port}</strong>
+                ${p.hasAuth ? `<span class="muted">🔒 ${escapeHtml(p.username)}</span>` : ''}
+                ${p.label ? `<span class="muted">#${escapeHtml(p.label)}</span>` : ''}
+                <span class="usage-badge">${p.usedByCount}/2 acc${p.activeByCount ? ` (${p.activeByCount} chạy)` : ''}</span>
+              </div>
+              <div class="muted">${chkTxt}</div>
+            </div>
+            <div class="admin-user-actions">
+              <button type="button" class="btn btn-xs btn-secondary" data-adm-px-chk="${p.id}">🔍 Test</button>
+              <button type="button" class="btn btn-xs btn-ghost danger-text" data-adm-px-del="${p.id}">🗑 Xóa</button>
+            </div>
+          `;
+
+          const btnOneChk = pRow.querySelector('[data-adm-px-chk]');
+          btnOneChk.addEventListener('click', async () => {
+            btnOneChk.disabled = true;
+            btnOneChk.textContent = '⏳...';
+            try {
+              await api(`/api/admin/proxies/${p.id}/check`, { method: 'POST', body: '{}' });
+              await loadAdminOverview();
+            } catch (err) {
+              toast(err.message, 'error');
+            } finally {
+              btnOneChk.disabled = false;
+              btnOneChk.textContent = '🔍 Test';
+            }
+          });
+
+          pRow.querySelector('[data-adm-px-del]').addEventListener('click', async () => {
+            if (!confirm(`Xóa proxy ${p.host}:${p.port} của "${u.username}"? (Tab đang chạy proxy này sẽ dừng)`)) return;
+            try {
+              await api(`/api/admin/proxies/${p.id}`, { method: 'DELETE' });
+              toast(`Đã xóa proxy của ${u.username}`);
+              await loadAdminOverview();
+              await loadAllData();
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          });
+
+          proxyDrawer.appendChild(pRow);
+        }
+      };
+      if (isProxyExpanded) {
+        renderProxyDrawer();
+      }
+
+      row.querySelector('[data-usr-proxies]').addEventListener('click', () => {
+        if (state.expandedAdminProxyUsers.has(u.id)) {
+          state.expandedAdminProxyUsers.delete(u.id);
+          proxyDrawer.classList.add('hidden');
+        } else {
+          state.expandedAdminProxyUsers.add(u.id);
+          renderProxyDrawer();
+          proxyDrawer.classList.remove('hidden');
+        }
+      });
+
       const stopAllUserBtn = row.querySelector('[data-usr-stopall]');
       if (stopAllUserBtn) {
         stopAllUserBtn.addEventListener('click', async () => {
@@ -2156,7 +2355,7 @@
       });
 
       row.querySelector('[data-usr-pass]').addEventListener('click', async () => {
-        const nextPass = prompt(`Nhập mật khẩu mới cho "${u.username}" (tối thiểu 6 ký tự):`);
+        const nextPass = prompt(`Nhập mật khẩu mới cho "${u.username}" (≥ 6 ký tự, gồm cả chữ và số):`);
         if (nextPass === null) return;
         try {
           await api(`/api/admin/users/${u.id}`, {
@@ -2204,6 +2403,115 @@
     }
   }
 
+  function renderAdminIps(trackedIps, defaultLimit = 2) {
+    if (!els.adminIpList) return;
+    els.adminIpList.innerHTML = '';
+    if (!trackedIps || trackedIps.length === 0) {
+      els.adminIpList.innerHTML = `<div class="muted small">Chưa ghi nhận IP nào. Giới hạn mặc định hiện tại: ${defaultLimit === 0 ? 'Không giới hạn' : `${defaultLimit} TK / IP`}.</div>`;
+      return;
+    }
+
+    for (const item of trackedIps) {
+      const row = document.createElement('div');
+      row.className = `admin-ip-row ${item.banned ? 'banned' : ''}`;
+      const limitLabel = item.effectiveLimit === 0 ? '∞' : String(item.effectiveLimit);
+      const isFull = item.effectiveLimit > 0 && item.registeredCount >= item.effectiveLimit;
+      const customBadge = item.customLimit !== null
+        ? '<span class="usage-badge" style="color:#86efac;border-color:rgba(34,197,94,0.35)">Mở riêng</span>'
+        : '';
+      const banBadge = item.banned ? '<span class="badge badge-stopped">🚫 Đã chặn</span>' : '';
+      const regUsersTxt = item.registeredUsers && item.registeredUsers.length
+        ? item.registeredUsers.map((n) => escapeHtml(n)).join(', ')
+        : 'Chưa có';
+      const loginUsersTxt = item.lastLoginUsers && item.lastLoginUsers.length
+        ? item.lastLoginUsers.map((n) => escapeHtml(n)).join(', ')
+        : '';
+
+      row.innerHTML = `
+        <div class="proxy-item-main">
+          <div class="proxy-item-top">
+            <code>${escapeHtml(item.ip)}</code>
+            <span class="usage-badge ${isFull ? 'warn' : ''}">Đã ĐK: ${item.registeredCount}/${limitLabel} TK</span>
+            ${customBadge}
+            ${banBadge}
+          </div>
+          <div class="proxy-item-sub">
+            <span>TK đã ĐK: ${regUsersTxt}</span>
+            ${loginUsersTxt ? `<span>Đăng nhập từ IP này: ${loginUsersTxt}</span>` : ''}
+          </div>
+        </div>
+        <div class="admin-user-actions">
+          <input type="number" min="0" max="50" value="${item.effectiveLimit}" data-ip-max="${escapeHtml(item.ip)}" style="width:56px;padding:4px 6px;font-size:12px" title="Số TK tối đa (0 = không giới hạn)" />
+          ${item.effectiveLimit > 0 ? `<button type="button" class="btn btn-xs btn-primary" data-ip-plus="${escapeHtml(item.ip)}" title="Tăng thêm 1 lượt đăng ký cho IP này">+1 lượt</button>` : ''}
+          <button type="button" class="btn btn-xs btn-secondary" data-ip-save="${escapeHtml(item.ip)}">Lưu</button>
+          ${item.customLimit !== null ? `<button type="button" class="btn btn-xs btn-ghost" data-ip-reset="${escapeHtml(item.ip)}">Reset mặc định</button>` : ''}
+          <button type="button" class="btn btn-xs ${item.banned ? 'btn-success' : 'btn-danger'}" data-ip-ban="${escapeHtml(item.ip)}">${item.banned ? '✅ Mở IP' : '🚫 Chặn IP'}</button>
+        </div>
+      `;
+
+      const plusBtn = row.querySelector('[data-ip-plus]');
+      if (plusBtn) {
+        plusBtn.addEventListener('click', async () => {
+          try {
+            await api('/api/admin/ips', {
+              method: 'PATCH',
+              body: JSON.stringify({ ip: item.ip, maxAccounts: item.effectiveLimit + 1 }),
+            });
+            toast(`Đã mở hạn mức IP ${item.ip} lên ${item.effectiveLimit + 1} tài khoản`, 'success');
+            await loadAdminOverview();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+      }
+
+      row.querySelector('[data-ip-save]').addEventListener('click', async () => {
+        const val = Number(row.querySelector('[data-ip-max]').value);
+        try {
+          await api('/api/admin/ips', {
+            method: 'PATCH',
+            body: JSON.stringify({ ip: item.ip, maxAccounts: val }),
+          });
+          toast(`Đã lưu giới hạn IP ${item.ip}: ${val === 0 ? 'Không giới hạn' : `${val} TK`}`, 'success');
+          await loadAdminOverview();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+
+      const resetBtn = row.querySelector('[data-ip-reset]');
+      if (resetBtn) {
+        resetBtn.addEventListener('click', async () => {
+          try {
+            await api('/api/admin/ips', {
+              method: 'PATCH',
+              body: JSON.stringify({ ip: item.ip, resetCustom: true }),
+            });
+            toast(`Đã đưa IP ${item.ip} về mặc định (${defaultLimit} TK)`);
+            await loadAdminOverview();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+      }
+
+      row.querySelector('[data-ip-ban]').addEventListener('click', async () => {
+        try {
+          await api('/api/admin/ips', {
+            method: 'PATCH',
+            body: JSON.stringify({ ip: item.ip, banned: !item.banned }),
+          });
+          toast(!item.banned ? `Đã chặn IP ${item.ip}` : `Đã mở chặn IP ${item.ip}`);
+          await loadAdminOverview();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+
+      els.adminIpList.appendChild(row);
+    }
+  }
+
   els.btnOpenAdminModal.addEventListener('click', async () => {
     els.adminModalError.classList.add('hidden');
     els.adminModal.classList.remove('hidden');
@@ -2222,6 +2530,7 @@
         body: JSON.stringify({
           allowPublicRegister: els.chkAdminAllowRegister.checked,
           defaultMaxSessions: Number(els.inpAdminDefaultMaxSessions.value),
+          maxAccountsPerIp: els.inpAdminMaxAccountsPerIp ? Number(els.inpAdminMaxAccountsPerIp.value) : 2,
           maxTotalSessionRamMb: els.inpAdminMaxSessionRamMb ? Number(els.inpAdminMaxSessionRamMb.value) : 2048,
         }),
       });
@@ -2235,6 +2544,27 @@
   }
   els.chkAdminAllowRegister.addEventListener('change', saveAdminSettings);
   els.btnAdminSaveSettings.addEventListener('click', saveAdminSettings);
+
+  if (els.adminAddIpPolicyForm) {
+    els.adminAddIpPolicyForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      els.adminIpError.classList.add('hidden');
+      try {
+        const ip = els.inpAdminIpAddr.value.trim();
+        const maxAccounts = Number(els.inpAdminIpMax.value);
+        await api('/api/admin/ips', {
+          method: 'PATCH',
+          body: JSON.stringify({ ip, maxAccounts }),
+        });
+        els.inpAdminIpAddr.value = '';
+        toast(`Đã cấp hạn mức cho IP ${ip}: ${maxAccounts === 0 ? 'Không giới hạn' : `${maxAccounts} TK`}`, 'success');
+        await loadAdminOverview();
+      } catch (err) {
+        els.adminIpError.textContent = err.message;
+        els.adminIpError.classList.remove('hidden');
+      }
+    });
+  }
 
   if (els.btnAdminUnblockAll) {
     els.btnAdminUnblockAll.addEventListener('click', async () => {

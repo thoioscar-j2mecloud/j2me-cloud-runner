@@ -189,13 +189,16 @@ app.post('/api/auth/login', (req, res) => {
   }
 
   try {
-    const user = userManager.authenticate(username, password);
+    const user = userManager.authenticate(username, password, ip);
     security.reset(ipKey);
     security.reset(targetKey);
     const token = userManager.createAuthToken(user);
     setAuthCookie(req, res, token);
     return res.json({ ok: true, authenticated: true, user });
   } catch (err) {
+    if (err.statusCode === 403) {
+      return res.status(403).json({ error: err.message });
+    }
     const isAdminAttempt = userManager.isAdminUsername(username);
     const ipFail = security.recordFailure(ipKey, isAdminAttempt ? POLICIES.loginAdminIp : POLICIES.loginIp);
     const tgtFail = security.recordFailure(targetKey, POLICIES.loginTarget);
@@ -217,7 +220,20 @@ app.post('/api/auth/register', (req, res) => {
     res.setHeader('Retry-After', String(spamCheck.retryAfterSec));
     return res.status(429).json({ error: `Thao tác đăng ký quá nhanh. Thử lại sau ${spamCheck.retryAfterSec}s.` });
   }
-  const createCheck = security.check(`register:${ip}`, POLICIES.registerIp);
+  const ipStatus = userManager.getIpRegistrationStatus(ip);
+  if (ipStatus.banned) {
+    return res.status(403).json({ error: 'IP của bạn đang bị chặn đăng ký. Hãy liên hệ Admin để được hỗ trợ!' });
+  }
+  if (!ipStatus.canRegister) {
+    return res.status(429).json({
+      error: `IP của bạn đã đăng ký tối đa ${ipStatus.count}/${ipStatus.limit} tài khoản. Hãy liên hệ Admin để mở thêm lượt đăng ký!`,
+    });
+  }
+  const burstPolicy = {
+    ...POLICIES.registerIp,
+    max: Math.max(POLICIES.registerIp.max, ipStatus.limit === 0 ? 20 : ipStatus.limit),
+  };
+  const createCheck = security.check(`register:${ip}`, burstPolicy);
   if (!createCheck.allowed) {
     res.setHeader('Retry-After', String(createCheck.retryAfterSec));
     return res.status(429).json({ error: `IP này đã tạo quá nhiều tài khoản. Vui lòng thử lại sau ${createCheck.retryAfterSec}s.` });
@@ -229,8 +245,8 @@ app.post('/api/auth/register', (req, res) => {
     }
     const username = req.body && req.body.username;
     const password = req.body && req.body.password;
-    const user = userManager.createUser({ username, password, role: 'user' });
-    security.consume(`register:${ip}`, POLICIES.registerIp);
+    const user = userManager.createUser({ username, password, role: 'user', registeredIp: ip });
+    security.consume(`register:${ip}`, burstPolicy);
     const token = userManager.createAuthToken(user);
     setAuthCookie(req, res, token);
     return res.status(201).json({ ok: true, authenticated: true, user });
@@ -307,8 +323,8 @@ app.get('/api/health', (req, res) => {
   const userSessions = sessionManager.listSessions(req.user.id);
   const userProxies = proxyManager.listProxies(userSessions, req.user.id);
   const runningCount = userSessions.filter((s) => s.status === 'running' || s.status === 'starting').length;
-  const totalSessionRssMb = userSessions.reduce((sum, s) => sum + (Number.isFinite(s.rssMb) ? s.rssMb : 0), 0);
   const ramStatus = sessionManager.getServerRamStatus();
+  const isAdmin = req.user.role === 'admin';
 
   const payload = {
     ok: true,
@@ -319,23 +335,30 @@ app.get('/api/health', (req, res) => {
     proxyCount: userProxies.length,
     sessionCount: userSessions.length,
     runningCount,
-    totalSessionRssMb,
     maxSessions: req.user.maxSessions,
-    allowCustomPerf: req.user.role === 'admin' || Boolean(req.user.allowCustomPerf),
+    allowCustomPerf: isAdmin || Boolean(req.user.allowCustomPerf),
     requireProxy: !ALLOW_DIRECT_IP,
     autoResume: process.env.AUTO_RESUME_SESSIONS !== 'false',
     port: PORT,
-    serverRam: {
-      usedSessionRamMb: ramStatus.usedSessionRamMb,
-      maxTotalSessionRamMb: ramStatus.maxTotalSessionRamMb,
-      runningCount: ramStatus.runningCount,
-      usedPct: ramStatus.usedPct,
-      isFull: ramStatus.isFull,
-      reason: ramStatus.reason,
-    },
+    serverRam: isAdmin
+      ? {
+          usedSessionRamMb: ramStatus.usedSessionRamMb,
+          maxTotalSessionRamMb: ramStatus.maxTotalSessionRamMb,
+          runningCount: ramStatus.runningCount,
+          usedPct: ramStatus.usedPct,
+          isFull: ramStatus.isFull,
+          reason: ramStatus.reason,
+        }
+      : {
+          isFull: ramStatus.isFull,
+          reason: ramStatus.isFull
+            ? 'Máy chủ hiện đang quá tải, tạm ngừng tạo/chạy thêm phiên mới. Vui lòng thử lại sau hoặc liên hệ Admin!'
+            : null,
+        },
   };
 
-  if (req.user.role === 'admin') {
+  if (isAdmin) {
+    payload.totalSessionRssMb = userSessions.reduce((sum, s) => sum + (Number.isFinite(s.rssMb) ? s.rssMb : 0), 0);
     payload.memory = {
       totalMb: Math.round(os.totalmem() / (1024 * 1024)),
       freeMb: Math.round(os.freemem() / (1024 * 1024)),
@@ -363,6 +386,7 @@ app.get('/api/admin/overview', requireAdmin, (req, res) => {
       runningCount: ownedRunning.length,
       proxyCount: ownedProxies.length,
       totalRssMb,
+      proxies: ownedProxies,
       sessions: ownedSessions.map((s) => ({
         id: s.id,
         name: s.name,
@@ -387,6 +411,7 @@ app.get('/api/admin/overview', requireAdmin, (req, res) => {
   res.json({
     settings: userManager.getSettings(),
     users,
+    trackedIps: userManager.listTrackedIps(),
     system: {
       totalMb: ramStatus.totalMb,
       freeMb: ramStatus.freeMb,
@@ -421,9 +446,102 @@ app.patch('/api/admin/settings', requireAdmin, (req, res) => {
       allowPublicRegister: body.allowPublicRegister,
       defaultMaxSessions: body.defaultMaxSessions,
       maxTotalSessionRamMb: body.maxTotalSessionRamMb,
+      maxAccountsPerIp: body.maxAccountsPerIp,
       contact: body.contact,
     });
     return res.json({ settings });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.patch('/api/admin/ips', requireAdmin, (req, res) => {
+  try {
+    const body = req.body || {};
+    const trackedIps = userManager.setIpPolicy(body.ip, {
+      maxAccounts: body.maxAccounts,
+      banned: body.banned,
+      resetCustom: body.resetCustom,
+    });
+    if (body.banned !== true) {
+      const cleanIp = String(body.ip || '').trim().replace(/^::ffff:/i, '').toLowerCase();
+      if (cleanIp) {
+        security.reset(`register:${cleanIp}`);
+        security.reset(`reg-spam:${cleanIp}`);
+        security.reset(`login-ip:${cleanIp}`);
+      }
+    }
+    return res.json({ ok: true, trackedIps });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/proxies/:id/check', requireAdmin, async (req, res) => {
+  try {
+    const allSessions = sessionManager.listSessions();
+    const proxy = await proxyManager.checkProxy(req.params.id, req.body || {}, allSessions, null);
+    return res.json({ proxy });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/admin/proxies/:id', requireAdmin, async (req, res) => {
+  try {
+    const ok = proxyManager.deleteProxy(req.params.id, null);
+    if (!ok) {
+      return res.status(404).json({ error: 'Không tìm thấy proxy' });
+    }
+    await sessionManager.clearProxyFromSessions(req.params.id);
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/users/:id/proxies', requireAdmin, (req, res) => {
+  try {
+    const target = userManager.getUserById(req.params.id);
+    if (!target) {
+      return res.status(404).json({ error: 'Không tìm thấy tài khoản' });
+    }
+    const text = req.body && req.body.text;
+    const defaultType = (req.body && req.body.defaultType) || 'socks5';
+    const allSessions = sessionManager.listSessions();
+    const result = proxyManager.addBulkProxies(text, defaultType, allSessions, target.id, 0);
+    return res.status(201).json(result);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/users/:id/proxies/check-all', requireAdmin, async (req, res) => {
+  try {
+    const target = userManager.getUserById(req.params.id);
+    if (!target) {
+      return res.status(404).json({ error: 'Không tìm thấy tài khoản' });
+    }
+    const allSessions = sessionManager.listSessions();
+    const proxies = await proxyManager.checkAllProxies(req.body || {}, allSessions, target.id);
+    return res.json({ proxies });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/admin/users/:id/proxies', requireAdmin, async (req, res) => {
+  try {
+    const target = userManager.getUserById(req.params.id);
+    if (!target) {
+      return res.status(404).json({ error: 'Không tìm thấy tài khoản' });
+    }
+    const owned = proxyManager.listProxies([], target.id);
+    for (const p of owned) {
+      await sessionManager.clearProxyFromSessions(p.id);
+    }
+    const removed = proxyManager.deleteProxiesByOwner(target.id);
+    return res.json({ ok: true, removed });
   } catch (err) {
     return res.status(400).json({ error: err.message });
   }
@@ -652,7 +770,7 @@ app.post('/api/sessions/stop-all', async (req, res) => {
 
 app.post('/api/sessions/start-all', async (req, res) => {
   try {
-    const sessions = await sessionManager.startAllSessions(req.user.id);
+    const sessions = await sessionManager.startAllSessions(req.user.id, req.user);
     return res.json({ sessions });
   } catch (err) {
     return res.status(err.statusCode || 400).json({ error: err.message });
@@ -692,7 +810,7 @@ app.post('/api/sessions/:id/start', async (req, res) => {
   const existing = ensureOwnedSession(req, res);
   if (!existing) return;
   try {
-    const session = await sessionManager.startSession(req.params.id);
+    const session = await sessionManager.startSession(req.params.id, req.user);
     return res.json({ session });
   } catch (err) {
     return res.status(err.statusCode || 400).json({ error: err.message });
@@ -715,7 +833,7 @@ app.post('/api/sessions/:id/restart', async (req, res) => {
   const existing = ensureOwnedSession(req, res);
   if (!existing) return;
   try {
-    const session = await sessionManager.restartSession(req.params.id);
+    const session = await sessionManager.restartSession(req.params.id, req.user);
     return res.json({ session });
   } catch (err) {
     return res.status(err.statusCode || 400).json({ error: err.message });

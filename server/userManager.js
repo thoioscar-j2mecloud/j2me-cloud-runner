@@ -57,6 +57,9 @@ class UserManager {
       allowPublicRegister: true,
       defaultMaxSessions: 4,
       maxTotalSessionRamMb: 2048,
+      maxAccountsPerIp: 2,
+      ipAccountLimits: {},
+      bannedIps: [],
       contact: {
         facebook: '',
         zalo: '',
@@ -72,10 +75,28 @@ class UserManager {
           const safeUrl = (v) => {
             try { return sanitizeExternalUrl(v); } catch (_) { return ''; }
           };
+          const cleanLimits = {};
+          if (parsed.ipAccountLimits && typeof parsed.ipAccountLimits === 'object' && !Array.isArray(parsed.ipAccountLimits)) {
+            for (const [rawIp, rawVal] of Object.entries(parsed.ipAccountLimits)) {
+              const nip = normalizeIp(rawIp);
+              if (!nip || rawVal === null || rawVal === undefined || rawVal === '') continue;
+              cleanLimits[nip] = clampInt(rawVal, 0, 50, defaults.maxAccountsPerIp);
+            }
+          }
+          const bannedSet = new Set();
+          if (Array.isArray(parsed.bannedIps)) {
+            for (const rawIp of parsed.bannedIps) {
+              const nip = normalizeIp(rawIp);
+              if (nip) bannedSet.add(nip);
+            }
+          }
           const normalized = {
             allowPublicRegister: parsed.allowPublicRegister !== false,
             defaultMaxSessions: clampInt(parsed.defaultMaxSessions, 1, 100, defaults.defaultMaxSessions),
             maxTotalSessionRamMb: clampInt(parsed.maxTotalSessionRamMb, 0, 65536, defaults.maxTotalSessionRamMb),
+            maxAccountsPerIp: clampInt(parsed.maxAccountsPerIp, 0, 50, defaults.maxAccountsPerIp),
+            ipAccountLimits: cleanLimits,
+            bannedIps: Array.from(bannedSet),
             contact: {
               facebook: safeUrl(rawContact.facebook),
               zalo: safeUrl(rawContact.zalo),
@@ -85,6 +106,9 @@ class UserManager {
           };
           if (
             parsed.maxTotalSessionRamMb === undefined ||
+            parsed.maxAccountsPerIp === undefined ||
+            !parsed.ipAccountLimits ||
+            !Array.isArray(parsed.bannedIps) ||
             !parsed.contact ||
             'minFreeRamMb' in parsed ||
             'maxRamUsagePercent' in parsed
@@ -176,6 +200,8 @@ class UserManager {
   getSettings() {
     return {
       ...this.settings,
+      ipAccountLimits: { ...(this.settings.ipAccountLimits || {}) },
+      bannedIps: [...(this.settings.bannedIps || [])],
       contact: { ...(this.settings.contact || { facebook: '', zalo: '', telegram: '', note: '' }) },
     };
   }
@@ -200,6 +226,9 @@ class UserManager {
     if (patch.maxTotalSessionRamMb !== undefined) {
       this.settings.maxTotalSessionRamMb = clampInt(patch.maxTotalSessionRamMb, 0, 65536, this.settings.maxTotalSessionRamMb);
     }
+    if (patch.maxAccountsPerIp !== undefined) {
+      this.settings.maxAccountsPerIp = clampInt(patch.maxAccountsPerIp, 0, 50, this.settings.maxAccountsPerIp);
+    }
     this._saveSettings();
     return this.getSettings();
   }
@@ -214,9 +243,128 @@ class UserManager {
       allowCustomPerf: u.role === 'admin' ? true : Boolean(u.allowCustomPerf),
       disabled: Boolean(u.disabled),
       mustChangePassword: Boolean(u.mustChangePassword),
+      registeredIp: u.registeredIp || null,
+      lastLoginIp: u.lastLoginIp || null,
       createdAt: u.createdAt,
       lastLoginAt: u.lastLoginAt || null,
     };
+  }
+
+  isIpBanned(ip) {
+    const cleanIp = normalizeIp(ip);
+    if (!cleanIp) return false;
+    return Array.isArray(this.settings.bannedIps) && this.settings.bannedIps.includes(cleanIp);
+  }
+
+  getIpRegistrationStatus(ip) {
+    const cleanIp = normalizeIp(ip);
+    const defaultLimit = clampInt(this.settings.maxAccountsPerIp, 0, 50, 2);
+    const limitsMap = this.settings.ipAccountLimits || {};
+    const customLimit = cleanIp && Object.prototype.hasOwnProperty.call(limitsMap, cleanIp)
+      ? clampInt(limitsMap[cleanIp], 0, 50, defaultLimit)
+      : null;
+    const limit = customLimit !== null ? customLimit : defaultLimit;
+    const banned = cleanIp ? this.isIpBanned(cleanIp) : false;
+    const matched = cleanIp
+      ? this.users.filter((u) => u.role !== 'admin' && normalizeIp(u.registeredIp) === cleanIp)
+      : [];
+    const usernames = matched.map((u) => u.username);
+    const count = usernames.length;
+    const canRegister = !banned && (limit === 0 || count < limit);
+    return {
+      ip: cleanIp || 'unknown',
+      count,
+      usernames,
+      defaultLimit,
+      customLimit,
+      limit,
+      banned,
+      canRegister,
+    };
+  }
+
+  listTrackedIps() {
+    const ipSet = new Set();
+    for (const u of this.users) {
+      const regIp = normalizeIp(u.registeredIp);
+      const loginIp = normalizeIp(u.lastLoginIp);
+      if (regIp) ipSet.add(regIp);
+      if (loginIp) ipSet.add(loginIp);
+    }
+    const limitsMap = this.settings.ipAccountLimits || {};
+    for (const ip of Object.keys(limitsMap)) {
+      const cleanIp = normalizeIp(ip);
+      if (cleanIp) ipSet.add(cleanIp);
+    }
+    const bannedSet = new Set(Array.isArray(this.settings.bannedIps) ? this.settings.bannedIps : []);
+    for (const ip of bannedSet) {
+      const cleanIp = normalizeIp(ip);
+      if (cleanIp) ipSet.add(cleanIp);
+    }
+
+    const defaultLimit = clampInt(this.settings.maxAccountsPerIp, 0, 50, 2);
+    const list = [];
+    for (const ip of ipSet) {
+      const registeredUsers = this.users
+        .filter((u) => u.role !== 'admin' && normalizeIp(u.registeredIp) === ip)
+        .map((u) => u.username);
+      const lastLoginUsers = this.users
+        .filter((u) => normalizeIp(u.lastLoginIp) === ip)
+        .map((u) => u.username);
+      const customLimit = Object.prototype.hasOwnProperty.call(limitsMap, ip)
+        ? clampInt(limitsMap[ip], 0, 50, defaultLimit)
+        : null;
+      const effectiveLimit = customLimit !== null ? customLimit : defaultLimit;
+      list.push({
+        ip,
+        registeredCount: registeredUsers.length,
+        registeredUsers,
+        lastLoginUsers,
+        defaultLimit,
+        customLimit,
+        effectiveLimit,
+        banned: bannedSet.has(ip),
+      });
+    }
+
+    list.sort((a, b) => {
+      if (b.banned !== a.banned) return Number(b.banned) - Number(a.banned);
+      if (b.registeredCount !== a.registeredCount) return b.registeredCount - a.registeredCount;
+      return a.ip.localeCompare(b.ip);
+    });
+    return list;
+  }
+
+  setIpPolicy(ip, { maxAccounts, banned, resetCustom } = {}) {
+    const cleanIp = normalizeIp(ip);
+    if (!cleanIp) {
+      throw new Error('Địa chỉ IP không hợp lệ');
+    }
+    if (!this.settings.ipAccountLimits || typeof this.settings.ipAccountLimits !== 'object') {
+      this.settings.ipAccountLimits = {};
+    }
+    if (!Array.isArray(this.settings.bannedIps)) {
+      this.settings.bannedIps = [];
+    }
+
+    if (resetCustom === true || maxAccounts === null || maxAccounts === '') {
+      delete this.settings.ipAccountLimits[cleanIp];
+    } else if (maxAccounts !== undefined) {
+      this.settings.ipAccountLimits[cleanIp] = clampInt(maxAccounts, 0, 50, this.settings.maxAccountsPerIp);
+    }
+
+    if (banned !== undefined) {
+      const nextBanned = Boolean(banned);
+      const idx = this.settings.bannedIps.indexOf(cleanIp);
+      if (nextBanned && idx === -1) {
+        this.settings.bannedIps.push(cleanIp);
+      } else if (!nextBanned && idx !== -1) {
+        this.settings.bannedIps.splice(idx, 1);
+      }
+    }
+
+    this._saveSettings();
+    return this.listTrackedIps();
   }
 
   listUsers() {
@@ -242,16 +390,13 @@ class UserManager {
     return this.users.some((u) => u.role === 'admin' && u.username.toLowerCase() === clean);
   }
 
-  createUser({ username, password, role = 'user', maxSessions, allowCustomPerf = false } = {}) {
+  createUser({ username, password, role = 'user', maxSessions, allowCustomPerf = false, registeredIp = null } = {}) {
     const cleanName = String(username || '').trim();
     const canon = canonicalUsername(cleanName);
     if (!USERNAME_RE.test(cleanName) || canon.length < 3) {
       throw new Error('Tên đăng nhập phải dài 3–30 ký tự (chữ, số, ., _, -)');
     }
-    const passStr = String(password || '');
-    if (passStr.length < 6 || passStr.length > 128) {
-      throw new Error('Mật khẩu phải từ 6 đến 128 ký tự');
-    }
+    const passStr = validatePasswordStrength(password, 'Mật khẩu');
     const cleanRole = role === 'admin' ? 'admin' : 'user';
     if (cleanRole !== 'admin' && RESERVED_USERNAMES.has(canon)) {
       throw new Error('Tên đăng nhập này thuộc hệ thống, không được phép sử dụng');
@@ -269,6 +414,7 @@ class UserManager {
       200,
       cleanRole === 'admin' ? 50 : this.settings.defaultMaxSessions
     );
+    const cleanIp = normalizeIp(registeredIp) || null;
     const rec = {
       id: `usr_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
       username: cleanName,
@@ -279,6 +425,8 @@ class UserManager {
       tokenVersion: 1,
       mustChangePassword: false,
       passwordHash: this._hashPassword(passStr),
+      registeredIp: cleanIp,
+      lastLoginIp: cleanIp,
       createdAt: new Date().toISOString(),
       lastLoginAt: null,
     };
@@ -287,7 +435,7 @@ class UserManager {
     return this.sanitizeUser(rec);
   }
 
-  authenticate(username, password) {
+  authenticate(username, password, clientIp = null) {
     const cleanName = String(username || '').trim().toLowerCase();
     const passStr = String(password || '');
     const user = this.users.find((u) => u.username.toLowerCase() === cleanName);
@@ -301,7 +449,16 @@ class UserManager {
     if (user.disabled) {
       throw new Error('Tài khoản này đang bị khóa');
     }
+    if (user.role !== 'admin' && this.isIpBanned(clientIp)) {
+      const err = new Error('IP của bạn đang bị quản trị viên chặn truy cập');
+      err.statusCode = 403;
+      throw err;
+    }
     user.lastLoginAt = new Date().toISOString();
+    const cleanIp = normalizeIp(clientIp);
+    if (cleanIp) {
+      user.lastLoginIp = cleanIp;
+    }
     this._saveUsers();
     return this.sanitizeUser(user);
   }
@@ -342,10 +499,7 @@ class UserManager {
     if (!user) {
       throw new Error('Không tìm thấy tài khoản');
     }
-    const nextPass = String(newPassword || '');
-    if (nextPass.length < 6 || nextPass.length > 128) {
-      throw new Error('Mật khẩu mới phải từ 6 đến 128 ký tự');
-    }
+    const nextPass = validatePasswordStrength(newPassword, 'Mật khẩu mới');
     if (!force && !this._verifyPassword(String(oldPassword || ''), user.passwordHash)) {
       throw new Error('Mật khẩu cũ không đúng');
     }
@@ -442,6 +596,25 @@ class UserManager {
       return null;
     }
   }
+}
+
+function validatePasswordStrength(password, label = 'Mật khẩu') {
+  const passStr = String(password || '');
+  if (passStr.length < 6 || passStr.length > 128) {
+    throw new Error(`${label} phải dài từ 6 đến 128 ký tự`);
+  }
+  if (!/[a-zA-Z]/.test(passStr) || !/\d/.test(passStr)) {
+    throw new Error(`${label} phải bao gồm cả chữ cái (a-z) và chữ số (0-9)`);
+  }
+  return passStr;
+}
+
+function normalizeIp(raw) {
+  let clean = String(raw || '').trim().replace(/^::ffff:/i, '');
+  if (!clean || !/^[0-9a-fA-F:.\-]{1,64}$/.test(clean)) {
+    return '';
+  }
+  return clean.toLowerCase();
 }
 
 function canonicalUsername(name) {

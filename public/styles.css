@@ -884,6 +884,8 @@ textarea:focus { border-color: var(--primary); }
   flex-direction: column;
   gap: 10px;
   flex-shrink: 0;
+  max-height: 360px;
+  overflow-y: auto;
 }
 .guide-tabs {
   display: flex;
@@ -1180,6 +1182,54 @@ textarea:focus { border-color: var(--primary); }
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+.admin-proxy-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-bottom: 4px;
+  border-bottom: 1px dashed var(--border);
+}
+.admin-proxy-add-row input {
+  flex: 1;
+  min-width: 180px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.admin-proxy-add-row select {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.admin-ip-box {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.admin-ip-form {
+  display: grid;
+  grid-template-columns: 1fr 82px auto;
+  gap: 8px;
+  align-items: center;
+}
+.admin-ip-row {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.admin-ip-row.banned {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.06);
 }
 
 @media (max-width: 900px) {
