@@ -1,8 +1,25 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { sanitizeExternalUrl } = require('./security');
 
 const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,30}$/;
+const RESERVED_USERNAMES = new Set([
+  'admin',
+  'administrator',
+  'root',
+  'system',
+  'support',
+  'moderator',
+  'mod',
+  'owner',
+  'staff',
+  'superadmin',
+  'webmaster',
+  'host',
+  'server',
+  'security',
+]);
 
 class UserManager {
   constructor(dataDir) {
@@ -12,6 +29,7 @@ class UserManager {
     this.secretFile = path.join(dataDir, 'auth-secret.key');
     fs.mkdirSync(dataDir, { recursive: true });
 
+    this._dummyHash = this._hashPassword('__dummy_timing_pad__');
     this.secret = this._loadOrCreateSecret();
     this.settings = this._loadSettings();
     this.users = this._loadUsers();
@@ -39,18 +57,35 @@ class UserManager {
       allowPublicRegister: true,
       defaultMaxSessions: 4,
       maxTotalSessionRamMb: 2048,
+      contact: {
+        facebook: '',
+        zalo: '',
+        telegram: '',
+        note: '',
+      },
     };
     try {
       if (fs.existsSync(this.settingsFile)) {
         const parsed = JSON.parse(fs.readFileSync(this.settingsFile, 'utf8'));
         if (parsed && typeof parsed === 'object') {
+          const rawContact = parsed.contact && typeof parsed.contact === 'object' ? parsed.contact : {};
+          const safeUrl = (v) => {
+            try { return sanitizeExternalUrl(v); } catch (_) { return ''; }
+          };
           const normalized = {
             allowPublicRegister: parsed.allowPublicRegister !== false,
             defaultMaxSessions: clampInt(parsed.defaultMaxSessions, 1, 100, defaults.defaultMaxSessions),
             maxTotalSessionRamMb: clampInt(parsed.maxTotalSessionRamMb, 0, 65536, defaults.maxTotalSessionRamMb),
+            contact: {
+              facebook: safeUrl(rawContact.facebook),
+              zalo: safeUrl(rawContact.zalo),
+              telegram: safeUrl(rawContact.telegram),
+              note: String(rawContact.note || '').trim().slice(0, 240),
+            },
           };
           if (
             parsed.maxTotalSessionRamMb === undefined ||
+            !parsed.contact ||
             'minFreeRamMb' in parsed ||
             'maxRamUsagePercent' in parsed
           ) {
@@ -139,10 +174,23 @@ class UserManager {
   }
 
   getSettings() {
-    return { ...this.settings };
+    return {
+      ...this.settings,
+      contact: { ...(this.settings.contact || { facebook: '', zalo: '', telegram: '', note: '' }) },
+    };
   }
 
   updateSettings(patch = {}) {
+    if (patch.contact !== undefined && patch.contact && typeof patch.contact === 'object') {
+      const prev = this.settings.contact || { facebook: '', zalo: '', telegram: '', note: '' };
+      const nextContact = {
+        facebook: patch.contact.facebook !== undefined ? sanitizeExternalUrl(patch.contact.facebook) : prev.facebook,
+        zalo: patch.contact.zalo !== undefined ? sanitizeExternalUrl(patch.contact.zalo) : prev.zalo,
+        telegram: patch.contact.telegram !== undefined ? sanitizeExternalUrl(patch.contact.telegram) : prev.telegram,
+        note: patch.contact.note !== undefined ? String(patch.contact.note || '').trim().slice(0, 240) : prev.note,
+      };
+      this.settings.contact = nextContact;
+    }
     if (patch.allowPublicRegister !== undefined) {
       this.settings.allowPublicRegister = Boolean(patch.allowPublicRegister);
     }
@@ -187,19 +235,34 @@ class UserManager {
     return found ? this.sanitizeUser(found) : null;
   }
 
+  isAdminUsername(username) {
+    const clean = String(username || '').trim().toLowerCase();
+    if (!clean) return false;
+    if (RESERVED_USERNAMES.has(canonicalUsername(clean))) return true;
+    return this.users.some((u) => u.role === 'admin' && u.username.toLowerCase() === clean);
+  }
+
   createUser({ username, password, role = 'user', maxSessions, allowCustomPerf = false } = {}) {
     const cleanName = String(username || '').trim();
-    if (!USERNAME_RE.test(cleanName)) {
+    const canon = canonicalUsername(cleanName);
+    if (!USERNAME_RE.test(cleanName) || canon.length < 3) {
       throw new Error('Tên đăng nhập phải dài 3–30 ký tự (chữ, số, ., _, -)');
     }
     const passStr = String(password || '');
     if (passStr.length < 6 || passStr.length > 128) {
       throw new Error('Mật khẩu phải từ 6 đến 128 ký tự');
     }
-    if (this.users.some((u) => u.username.toLowerCase() === cleanName.toLowerCase())) {
-      throw new Error('Tên đăng nhập đã tồn tại');
-    }
     const cleanRole = role === 'admin' ? 'admin' : 'user';
+    if (cleanRole !== 'admin' && RESERVED_USERNAMES.has(canon)) {
+      throw new Error('Tên đăng nhập này thuộc hệ thống, không được phép sử dụng');
+    }
+    if (
+      this.users.some(
+        (u) => u.username.toLowerCase() === cleanName.toLowerCase() || canonicalUsername(u.username) === canon
+      )
+    ) {
+      throw new Error('Tên đăng nhập đã tồn tại hoặc quá giống tài khoản khác');
+    }
     const limit = clampInt(
       maxSessions,
       1,
@@ -228,13 +291,48 @@ class UserManager {
     const cleanName = String(username || '').trim().toLowerCase();
     const passStr = String(password || '');
     const user = this.users.find((u) => u.username.toLowerCase() === cleanName);
-    if (!user || !this._verifyPassword(passStr, user.passwordHash)) {
+    if (!user) {
+      this._verifyPassword(passStr, this._dummyHash);
+      throw new Error('Sai tên đăng nhập hoặc mật khẩu');
+    }
+    if (!this._verifyPassword(passStr, user.passwordHash)) {
       throw new Error('Sai tên đăng nhập hoặc mật khẩu');
     }
     if (user.disabled) {
       throw new Error('Tài khoản này đang bị khóa');
     }
     user.lastLoginAt = new Date().toISOString();
+    this._saveUsers();
+    return this.sanitizeUser(user);
+  }
+
+  changeUsername(userId, newUsername, currentPassword) {
+    const user = this.users.find((u) => u.id === userId);
+    if (!user) {
+      throw new Error('Không tìm thấy tài khoản');
+    }
+    if (!this._verifyPassword(String(currentPassword || ''), user.passwordHash)) {
+      throw new Error('Mật khẩu hiện tại không đúng');
+    }
+    const cleanName = String(newUsername || '').trim();
+    const canon = canonicalUsername(cleanName);
+    if (!USERNAME_RE.test(cleanName) || canon.length < 3) {
+      throw new Error('Tên đăng nhập mới phải dài 3–30 ký tự (chữ, số, ., _, -)');
+    }
+    if (user.role !== 'admin' && RESERVED_USERNAMES.has(canon)) {
+      throw new Error('Tên đăng nhập này thuộc hệ thống, không được phép sử dụng');
+    }
+    if (
+      this.users.some(
+        (u) =>
+          u.id !== user.id &&
+          (u.username.toLowerCase() === cleanName.toLowerCase() || canonicalUsername(u.username) === canon)
+      )
+    ) {
+      throw new Error('Tên đăng nhập đã tồn tại hoặc quá giống tài khoản khác');
+    }
+    user.username = cleanName;
+    user.tokenVersion = (user.tokenVersion || 1) + 1;
     this._saveUsers();
     return this.sanitizeUser(user);
   }
@@ -344,6 +442,10 @@ class UserManager {
       return null;
     }
   }
+}
+
+function canonicalUsername(name) {
+  return String(name || '').trim().toLowerCase().replace(/[._-]+/g, '');
 }
 
 function clampInt(val, min, max, fallback) {

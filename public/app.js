@@ -29,6 +29,7 @@
     requireProxy: true,
     allowCustomPerf: false,
     serverRam: null,
+    contact: { facebook: '', zalo: '', telegram: '', note: '' },
     expandedAdminUsers: new Set(),
     pollTimer: null,
     pendingFrameBlob: null,
@@ -45,6 +46,23 @@
     adminShareJarWrap: document.getElementById('adminShareJarWrap'),
     chkUploadJarShared: document.getElementById('chkUploadJarShared'),
     inpAdminMaxSessionRamMb: document.getElementById('inpAdminMaxSessionRamMb'),
+    authContactBox: document.getElementById('authContactBox'),
+    btnOpenContactModal: document.getElementById('btnOpenContactModal'),
+    contactModal: document.getElementById('contactModal'),
+    contactModalBody: document.getElementById('contactModalBody'),
+    adminRenameSection: document.getElementById('adminRenameSection'),
+    adminRenameForm: document.getElementById('adminRenameForm'),
+    renameNewUsername: document.getElementById('renameNewUsername'),
+    renameCurPass: document.getElementById('renameCurPass'),
+    renameError: document.getElementById('renameError'),
+    adminSecurityText: document.getElementById('adminSecurityText'),
+    btnAdminUnblockAll: document.getElementById('btnAdminUnblockAll'),
+    inpContactFb: document.getElementById('inpContactFb'),
+    inpContactZalo: document.getElementById('inpContactZalo'),
+    inpContactTele: document.getElementById('inpContactTele'),
+    inpContactNote: document.getElementById('inpContactNote'),
+    adminContactError: document.getElementById('adminContactError'),
+    btnAdminSaveContact: document.getElementById('btnAdminSaveContact'),
     authOverlay: document.getElementById('authOverlay'),
     authTabLogin: document.getElementById('authTabLogin'),
     authTabRegister: document.getElementById('authTabRegister'),
@@ -320,6 +338,61 @@
     }
   }
 
+  function renderContactInto(container, contact) {
+    if (!container) return;
+    container.innerHTML = '';
+    const c = contact || {};
+    const links = [];
+    if (c.facebook) links.push({ label: '📘 Facebook Admin', url: c.facebook, cls: 'contact-fb' });
+    if (c.zalo) links.push({ label: '💬 Zalo Admin', url: c.zalo, cls: 'contact-zalo' });
+    if (c.telegram) links.push({ label: '✈️ Telegram Admin', url: c.telegram, cls: 'contact-tele' });
+
+    if (!links.length && !c.note) {
+      container.classList.add('hidden');
+      return;
+    }
+    container.classList.remove('hidden');
+
+    if (c.note) {
+      const p = document.createElement('div');
+      p.className = 'muted small';
+      p.textContent = c.note;
+      container.appendChild(p);
+    }
+    if (links.length) {
+      const row = document.createElement('div');
+      row.className = 'contact-links-row';
+      for (const item of links) {
+        const a = document.createElement('a');
+        a.className = `contact-btn ${item.cls}`;
+        a.href = item.url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = item.label;
+        row.appendChild(a);
+      }
+      container.appendChild(row);
+    }
+  }
+
+  function renderContactUi(contact) {
+    const c = contact && typeof contact === 'object'
+      ? {
+          facebook: contact.facebook || '',
+          zalo: contact.zalo || '',
+          telegram: contact.telegram || '',
+          note: contact.note || '',
+        }
+      : { facebook: '', zalo: '', telegram: '', note: '' };
+    state.contact = c;
+    const hasContact = Boolean(c.facebook || c.zalo || c.telegram || c.note);
+    if (els.btnOpenContactModal) {
+      els.btnOpenContactModal.classList.toggle('hidden', !hasContact);
+    }
+    renderContactInto(els.authContactBox, c);
+    renderContactInto(els.contactModalBody, c);
+  }
+
   function applyUserUi(user) {
     state.user = user || null;
     const loggedIn = Boolean(user);
@@ -330,6 +403,9 @@
     els.userPill.classList.toggle('hidden', !loggedIn);
     els.btnOpenAdminModal.classList.toggle('hidden', !isAdmin);
     els.adminLocalJarSection.classList.toggle('hidden', !isAdmin);
+    if (els.adminRenameSection) {
+      els.adminRenameSection.classList.toggle('hidden', !isAdmin);
+    }
     if (els.adminShareJarWrap) {
       els.adminShareJarWrap.classList.toggle('hidden', !isAdmin);
     }
@@ -350,6 +426,7 @@
       state.allowPublicRegister = auth.allowPublicRegister !== false;
       state.requireProxy = auth.requireProxy !== false;
       els.authTabRegister.classList.toggle('hidden', !state.allowPublicRegister);
+      renderContactUi(auth.contact || {});
 
       if (!auth.authenticated || !auth.user) {
         applyUserUi(null);
@@ -1817,8 +1894,40 @@
     els.oldPass.value = '';
     els.newPass.value = '';
     els.confirmNewPass.value = '';
+    if (els.renameError) els.renameError.classList.add('hidden');
+    if (els.renameNewUsername) els.renameNewUsername.value = state.user ? state.user.username : '';
+    if (els.renameCurPass) els.renameCurPass.value = '';
     els.passwordModal.classList.remove('hidden');
   });
+
+  if (els.btnOpenContactModal) {
+    els.btnOpenContactModal.addEventListener('click', () => {
+      renderContactUi(state.contact);
+      els.contactModal.classList.remove('hidden');
+    });
+  }
+
+  if (els.adminRenameForm) {
+    els.adminRenameForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      els.renameError.classList.add('hidden');
+      try {
+        const res = await api('/api/auth/change-username', {
+          method: 'POST',
+          body: JSON.stringify({
+            newUsername: els.renameNewUsername.value.trim(),
+            password: els.renameCurPass.value,
+          }),
+        });
+        els.passwordModal.classList.add('hidden');
+        applyUserUi(res.user);
+        toast(`Đã đổi username Admin thành "${res.user.username}"`, 'success');
+      } catch (err) {
+        els.renameError.textContent = err.message;
+        els.renameError.classList.remove('hidden');
+      }
+    });
+  }
 
   els.changePasswordForm.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1857,6 +1966,24 @@
     els.inpAdminDefaultMaxSessions.value = data.settings.defaultMaxSessions || 4;
     if (els.inpAdminMaxSessionRamMb) {
       els.inpAdminMaxSessionRamMb.value = data.settings.maxTotalSessionRamMb !== undefined ? data.settings.maxTotalSessionRamMb : 2048;
+    }
+    const c = data.settings.contact || {};
+    if (els.inpContactFb) els.inpContactFb.value = c.facebook || '';
+    if (els.inpContactZalo) els.inpContactZalo.value = c.zalo || '';
+    if (els.inpContactTele) els.inpContactTele.value = c.telegram || '';
+    if (els.inpContactNote) els.inpContactNote.value = c.note || '';
+    renderContactUi(c);
+
+    const blocked = (data.security && Array.isArray(data.security.blockedIps)) ? data.security.blockedIps : [];
+    if (els.adminSecurityText && els.btnAdminUnblockAll) {
+      if (blocked.length === 0) {
+        els.adminSecurityText.textContent = '🛡 Bảo mật: Đang bật chống dò quét & chống DoS (0 IP bị khóa).';
+        els.btnAdminUnblockAll.classList.add('hidden');
+      } else {
+        const preview = blocked.slice(0, 3).map((b) => `${b.key} (${b.retryAfterSec}s)`).join(', ');
+        els.adminSecurityText.textContent = `🛡 Đang khóa ${blocked.length} IP/mục do spam hoặc dò sai MK: ${preview}`;
+        els.btnAdminUnblockAll.classList.remove('hidden');
+      }
     }
     renderAdminUsers(data.users || []);
   }
@@ -2108,6 +2235,45 @@
   }
   els.chkAdminAllowRegister.addEventListener('change', saveAdminSettings);
   els.btnAdminSaveSettings.addEventListener('click', saveAdminSettings);
+
+  if (els.btnAdminUnblockAll) {
+    els.btnAdminUnblockAll.addEventListener('click', async () => {
+      try {
+        await api('/api/admin/security/unblock', {
+          method: 'POST',
+          body: JSON.stringify({ all: true }),
+        });
+        toast('Đã mở khóa toàn bộ IP bị tạm chặn', 'success');
+        await loadAdminOverview();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  }
+
+  if (els.btnAdminSaveContact) {
+    els.btnAdminSaveContact.addEventListener('click', async () => {
+      els.adminContactError.classList.add('hidden');
+      try {
+        const res = await api('/api/admin/settings', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            contact: {
+              facebook: els.inpContactFb ? els.inpContactFb.value.trim() : '',
+              zalo: els.inpContactZalo ? els.inpContactZalo.value.trim() : '',
+              telegram: els.inpContactTele ? els.inpContactTele.value.trim() : '',
+              note: els.inpContactNote ? els.inpContactNote.value.trim() : '',
+            },
+          }),
+        });
+        renderContactUi(res.settings.contact || {});
+        toast('Đã lưu thông tin liên hệ (FB / Zalo)', 'success');
+      } catch (err) {
+        els.adminContactError.textContent = err.message;
+        els.adminContactError.classList.remove('hidden');
+      }
+    });
+  }
 
   els.adminCreateUserForm.addEventListener('submit', async (e) => {
     e.preventDefault();

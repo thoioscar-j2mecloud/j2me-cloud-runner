@@ -10,6 +10,17 @@ const UserManager = require('./userManager');
 const JarManager = require('./jarManager');
 const ProxyManager = require('./proxyManager');
 const SessionManager = require('./sessionManager');
+const {
+  getClientIp,
+  RateLimiter,
+  securityHeadersMiddleware,
+  csrfOriginGuard,
+  POLICIES,
+} = require('./security');
+
+const MAX_PROXIES_PER_USER = 100;
+const MAX_PRIVATE_JARS_PER_USER = 5;
+const wsConnectionsByIp = new Map();
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
@@ -29,6 +40,7 @@ fs.mkdirSync(UPLOAD_TMP_DIR, { recursive: true });
 const userManager = new UserManager(DATA_DIR);
 const jarManager = new JarManager(DATA_DIR);
 const proxyManager = new ProxyManager(DATA_DIR);
+const security = new RateLimiter();
 const sessionManager = new SessionManager({
   dataDir: DATA_DIR,
   javaBridgeBuild: JAVA_BRIDGE_BUILD,
@@ -63,17 +75,23 @@ function getAuthUser(req) {
   return userManager.verifyAuthToken(token);
 }
 
-function setAuthCookie(res, token) {
+function isSecureRequest(req) {
+  return Boolean(req && (req.secure || String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https'));
+}
+
+function setAuthCookie(req, res, token) {
+  const sec = isSecureRequest(req) ? '; Secure' : '';
   res.setHeader('Set-Cookie', [
-    `${AUTH_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000`,
-    `${LEGACY_AUTH_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`,
+    `${AUTH_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000${sec}`,
+    `${LEGACY_AUTH_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${sec}`,
   ]);
 }
 
-function clearAuthCookie(res) {
+function clearAuthCookie(req, res) {
+  const sec = isSecureRequest(req) ? '; Secure' : '';
   res.setHeader('Set-Cookie', [
-    `${AUTH_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`,
-    `${LEGACY_AUTH_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`,
+    `${AUTH_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${sec}`,
+    `${LEGACY_AUTH_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${sec}`,
   ]);
 }
 
@@ -112,7 +130,9 @@ function getLanAddresses() {
 }
 
 const app = express();
-app.use(express.json({ limit: '2mb' }));
+app.disable('x-powered-by');
+app.use(securityHeadersMiddleware);
+app.use(express.json({ limit: '512kb' }));
 
 const upload = multer({
   dest: UPLOAD_TMP_DIR,
@@ -120,8 +140,24 @@ const upload = multer({
 });
 
 app.use(express.static(PUBLIC_DIR));
+app.use('/api', csrfOriginGuard);
+app.use('/api', (req, res, next) => {
+  const ip = getClientIp(req);
+  const check = security.consume(`api:${ip}`, POLICIES.globalApi);
+  if (!check.allowed) {
+    res.setHeader('Retry-After', String(check.retryAfterSec));
+    return res.status(429).json({
+      error: `Gửi quá nhiều yêu cầu. Vui lòng thử lại sau ${check.retryAfterSec}s.`,
+    });
+  }
+  next();
+});
 
-// Auth endpoints
+// Public Contact & Auth endpoints
+app.get('/api/contact', (req, res) => {
+  res.json({ contact: userManager.getSettings().contact });
+});
+
 app.get('/api/auth/status', (req, res) => {
   const user = getAuthUser(req);
   const settings = userManager.getSettings();
@@ -131,23 +167,61 @@ app.get('/api/auth/status', (req, res) => {
     user,
     allowPublicRegister: settings.allowPublicRegister,
     requireProxy: !ALLOW_DIRECT_IP,
+    contact: settings.contact,
   });
 });
 
 app.post('/api/auth/login', (req, res) => {
+  const ip = getClientIp(req);
+  const username = String((req.body && req.body.username) || '').trim();
+  const password = String((req.body && req.body.password) || '');
+  const ipKey = `login-ip:${ip}`;
+  const targetKey = `login-target:${ip}:${username.toLowerCase()}`;
+
+  const ipCheck = security.check(ipKey, POLICIES.loginIp);
+  const tgtCheck = security.check(targetKey, POLICIES.loginTarget);
+  if (!ipCheck.allowed || !tgtCheck.allowed) {
+    const retryAfter = Math.max(ipCheck.retryAfterSec || 0, tgtCheck.retryAfterSec || 0, 1);
+    res.setHeader('Retry-After', String(retryAfter));
+    return res.status(429).json({
+      error: `Bạn đã thử đăng nhập sai quá nhiều lần. Vui lòng thử lại sau ${retryAfter}s.`,
+    });
+  }
+
   try {
-    const username = req.body && req.body.username;
-    const password = req.body && req.body.password;
     const user = userManager.authenticate(username, password);
+    security.reset(ipKey);
+    security.reset(targetKey);
     const token = userManager.createAuthToken(user);
-    setAuthCookie(res, token);
+    setAuthCookie(req, res, token);
     return res.json({ ok: true, authenticated: true, user });
   } catch (err) {
+    const isAdminAttempt = userManager.isAdminUsername(username);
+    const ipFail = security.recordFailure(ipKey, isAdminAttempt ? POLICIES.loginAdminIp : POLICIES.loginIp);
+    const tgtFail = security.recordFailure(targetKey, POLICIES.loginTarget);
+    if (ipFail.blocked || tgtFail.blocked) {
+      const retryAfter = Math.max(ipFail.retryAfterSec || 0, tgtFail.retryAfterSec || 0, 1);
+      res.setHeader('Retry-After', String(retryAfter));
+      return res.status(429).json({
+        error: `Bạn đã thử đăng nhập sai quá nhiều lần. IP tạm khóa ${retryAfter}s.`,
+      });
+    }
     return res.status(401).json({ error: err.message });
   }
 });
 
 app.post('/api/auth/register', (req, res) => {
+  const ip = getClientIp(req);
+  const spamCheck = security.consume(`reg-spam:${ip}`, { max: 20, windowMs: 15 * 60 * 1000, blockMs: 15 * 60 * 1000, reason: 'Spam đăng ký tài khoản' });
+  if (!spamCheck.allowed) {
+    res.setHeader('Retry-After', String(spamCheck.retryAfterSec));
+    return res.status(429).json({ error: `Thao tác đăng ký quá nhanh. Thử lại sau ${spamCheck.retryAfterSec}s.` });
+  }
+  const createCheck = security.check(`register:${ip}`, POLICIES.registerIp);
+  if (!createCheck.allowed) {
+    res.setHeader('Retry-After', String(createCheck.retryAfterSec));
+    return res.status(429).json({ error: `IP này đã tạo quá nhiều tài khoản. Vui lòng thử lại sau ${createCheck.retryAfterSec}s.` });
+  }
   try {
     const settings = userManager.getSettings();
     if (!settings.allowPublicRegister) {
@@ -156,8 +230,9 @@ app.post('/api/auth/register', (req, res) => {
     const username = req.body && req.body.username;
     const password = req.body && req.body.password;
     const user = userManager.createUser({ username, password, role: 'user' });
+    security.consume(`register:${ip}`, POLICIES.registerIp);
     const token = userManager.createAuthToken(user);
-    setAuthCookie(res, token);
+    setAuthCookie(req, res, token);
     return res.status(201).json({ ok: true, authenticated: true, user });
   } catch (err) {
     return res.status(400).json({ error: err.message });
@@ -165,7 +240,7 @@ app.post('/api/auth/register', (req, res) => {
 });
 
 app.post('/api/auth/logout', (req, res) => {
-  clearAuthCookie(res);
+  clearAuthCookie(req, res);
   res.json({ ok: true });
 });
 
@@ -174,12 +249,44 @@ app.post('/api/auth/change-password', (req, res) => {
   if (!authUser) {
     return res.status(401).json({ error: 'Cần đăng nhập' });
   }
+  const ip = getClientIp(req);
+  const chk = security.consume(`chpass:${ip}`, POLICIES.changePassIp);
+  if (!chk.allowed) {
+    res.setHeader('Retry-After', String(chk.retryAfterSec));
+    return res.status(429).json({ error: `Đổi mật khẩu quá nhanh. Thử lại sau ${chk.retryAfterSec}s.` });
+  }
   try {
     const oldPassword = req.body && req.body.oldPassword;
     const newPassword = req.body && req.body.newPassword;
     const updated = userManager.changePassword(authUser.id, oldPassword, newPassword, { force: false });
     const token = userManager.createAuthToken(updated);
-    setAuthCookie(res, token);
+    setAuthCookie(req, res, token);
+    return res.json({ ok: true, user: updated });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/auth/change-username', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!authUser) {
+    return res.status(401).json({ error: 'Cần đăng nhập' });
+  }
+  if (authUser.role !== 'admin') {
+    return res.status(403).json({ error: 'Chỉ quản trị viên (Admin) mới có quyền đổi tên đăng nhập' });
+  }
+  const ip = getClientIp(req);
+  const chk = security.consume(`chpass:${ip}`, POLICIES.changePassIp);
+  if (!chk.allowed) {
+    res.setHeader('Retry-After', String(chk.retryAfterSec));
+    return res.status(429).json({ error: `Thao tác quá nhanh. Thử lại sau ${chk.retryAfterSec}s.` });
+  }
+  try {
+    const newUsername = req.body && req.body.newUsername;
+    const password = req.body && req.body.password;
+    const updated = userManager.changeUsername(authUser.id, newUsername, password);
+    const token = userManager.createAuthToken(updated);
+    setAuthCookie(req, res, token);
     return res.json({ ok: true, user: updated });
   } catch (err) {
     return res.status(400).json({ error: err.message });
@@ -291,7 +398,20 @@ app.get('/api/admin/overview', requireAdmin, (req, res) => {
       totalProxies: allProxies.length,
       ramStatus,
     },
+    security: {
+      blockedIps: security.listBlocked(),
+    },
   });
+});
+
+app.post('/api/admin/security/unblock', requireAdmin, (req, res) => {
+  const body = req.body || {};
+  if (body.all) {
+    const cleared = security.unblockAll();
+    return res.json({ ok: true, cleared });
+  }
+  const ok = security.unblock(body.key);
+  return res.json({ ok });
 });
 
 app.patch('/api/admin/settings', requireAdmin, (req, res) => {
@@ -301,6 +421,7 @@ app.patch('/api/admin/settings', requireAdmin, (req, res) => {
       allowPublicRegister: body.allowPublicRegister,
       defaultMaxSessions: body.defaultMaxSessions,
       maxTotalSessionRamMb: body.maxTotalSessionRamMb,
+      contact: body.contact,
     });
     return res.json({ settings });
   } catch (err) {
@@ -388,8 +509,24 @@ app.post('/api/jars/upload', upload.single('jar'), (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: 'Chưa chọn file .jar để tải lên' });
   }
+  const cleanupTmp = () => {
+    if (req.file && req.file.path && fs.existsSync(req.file.path)) {
+      try { fs.unlinkSync(req.file.path); } catch (_) {}
+    }
+  };
+  const ip = getClientIp(req);
+  const heavyChk = security.consume(`heavy:${ip}`, POLICIES.heavyIp);
+  if (!heavyChk.allowed) {
+    cleanupTmp();
+    res.setHeader('Retry-After', String(heavyChk.retryAfterSec));
+    return res.status(429).json({ error: `Thao tác tải lên quá nhanh. Thử lại sau ${heavyChk.retryAfterSec}s.` });
+  }
   try {
     const isAdmin = req.user.role === 'admin';
+    if (!isAdmin && jarManager.countPrivateJarsByOwner(req.user.id) >= MAX_PRIVATE_JARS_PER_USER) {
+      cleanupTmp();
+      return res.status(400).json({ error: `Mỗi tài khoản khách chỉ được upload tối đa ${MAX_PRIVATE_JARS_PER_USER} file .jar riêng` });
+    }
     const wantsShared = isAdmin && !(req.body && req.body.shared === 'false');
     const jar = jarManager.saveUploadedJar(req.file.path, req.file.originalname, {
       ownerId: wantsShared ? null : req.user.id,
@@ -397,6 +534,7 @@ app.post('/api/jars/upload', upload.single('jar'), (req, res) => {
     });
     return res.status(201).json({ jar });
   } catch (err) {
+    cleanupTmp();
     return res.status(400).json({ error: err.message });
   }
 });
@@ -434,7 +572,8 @@ app.post('/api/proxies', (req, res) => {
     const text = req.body && req.body.text;
     const defaultType = (req.body && req.body.defaultType) || 'socks5';
     const sessions = sessionManager.listSessions(req.user.id);
-    const result = proxyManager.addBulkProxies(text, defaultType, sessions, req.user.id);
+    const cap = req.user.role === 'admin' ? 0 : MAX_PROXIES_PER_USER;
+    const result = proxyManager.addBulkProxies(text, defaultType, sessions, req.user.id, cap);
     return res.status(201).json(result);
   } catch (err) {
     return res.status(400).json({ error: err.message });
@@ -455,6 +594,12 @@ app.delete('/api/proxies/:id', async (req, res) => {
 });
 
 app.post('/api/proxies/check-all', async (req, res) => {
+  const ip = getClientIp(req);
+  const heavyChk = security.consume(`heavy:${ip}`, POLICIES.heavyIp);
+  if (!heavyChk.allowed) {
+    res.setHeader('Retry-After', String(heavyChk.retryAfterSec));
+    return res.status(429).json({ error: `Kiểm tra proxy quá nhanh. Thử lại sau ${heavyChk.retryAfterSec}s.` });
+  }
   try {
     const sessions = sessionManager.listSessions(req.user.id);
     const proxies = await proxyManager.checkAllProxies(req.body || {}, sessions, req.user.id);
@@ -615,9 +760,10 @@ app.use((err, req, res, next) => {
 });
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ noServer: true });
+const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
 
 server.on('upgrade', (req, socket, head) => {
+  const ip = getClientIp(req);
   const user = getAuthUser(req);
   if (!user) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
@@ -653,15 +799,47 @@ server.on('upgrade', (req, socket, head) => {
     return;
   }
 
+  const curWsCount = wsConnectionsByIp.get(ip) || 0;
+  if (curWsCount >= POLICIES.maxWsPerIp) {
+    socket.write('HTTP/1.1 429 Too Many Connections\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+
   wss.handleUpgrade(req, socket, head, (ws) => {
-    wss.emit('connection', ws, req, sessionId, user);
+    wsConnectionsByIp.set(ip, (wsConnectionsByIp.get(ip) || 0) + 1);
+    wss.emit('connection', ws, req, sessionId, user, ip);
   });
 });
 
-wss.on('connection', (ws, req, sessionId, user) => {
+wss.on('connection', (ws, req, sessionId, user, ip) => {
   sessionManager.attachViewer(sessionId, ws);
+  let msgWinStart = Date.now();
+  let msgWinCount = 0;
+  let closed = false;
+
+  const releaseConn = () => {
+    if (closed) return;
+    closed = true;
+    sessionManager.detachViewer(sessionId, ws);
+    const cur = wsConnectionsByIp.get(ip) || 0;
+    if (cur <= 1) {
+      wsConnectionsByIp.delete(ip);
+    } else {
+      wsConnectionsByIp.set(ip, cur - 1);
+    }
+  };
 
   ws.on('message', (data) => {
+    const now = Date.now();
+    if (now - msgWinStart >= 1000) {
+      msgWinStart = now;
+      msgWinCount = 0;
+    }
+    msgWinCount += 1;
+    if (msgWinCount > POLICIES.maxWsMsgPerSec) {
+      return;
+    }
     try {
       const currentUser = user ? userManager.getUserById(user.id) : null;
       if (!currentUser || currentUser.disabled) {
@@ -674,13 +852,8 @@ wss.on('connection', (ws, req, sessionId, user) => {
     }
   });
 
-  ws.on('close', () => {
-    sessionManager.detachViewer(sessionId, ws);
-  });
-
-  ws.on('error', () => {
-    sessionManager.detachViewer(sessionId, ws);
-  });
+  ws.on('close', releaseConn);
+  ws.on('error', releaseConn);
 });
 
 server.listen(PORT, HOST, () => {
