@@ -1,7 +1,25 @@
 # Changelog
 
 All notable changes to **J2ME Cloud Runner** are documented in this file.
-Published releases below cover `v0.1.0` through `v0.1.2` (3 release(s)).
+Published releases below cover `v0.1.0` through `v0.1.3` (4 release(s)).
+
+## [v0.1.3] - 2026-12-30 — Implement anti-DoS rate limiting, anti-enumeration & account hardening
+
+- **Refine server/index (renderUserPill, setClientIp)**
+  - JS functions: renderUserPill, setClientIp
+  - Diff stats: +47 / -5 lines across 3 file(s)
+- **Update API endpoints (PATCH /api/admin/ips)**
+  - API routes: PATCH /api/admin/ips, POST /api/admin/proxies/:id/check, DELETE /api/admin/proxies/:id, POST /api/admin/users/:id/proxies, POST /api/admin/users/:id/proxies/check-all (+1 more)
+  - JS functions: validatePasswordClient, renderAdminIps, validatePasswordStrength, normalizeIp
+  - CSS rules: .admin-proxy-add-row, .admin-ip-box, .admin-ip-form, .admin-ip-row
+  - Diff stats: +1489 / -818 lines across 5 file(s)
+- **Implement anti-DoS rate limiting, anti-enumeration & account hardening**
+  - API routes: GET /api/contact, POST /api/auth/change-username, POST /api/admin/security/unblock
+  - JS functions: renderContactInto, renderContactUi, isSecureRequest, setAuthCookie, clearAuthCookie (+7 more)
+  - CSS rules: .auth-contact-box, .contact-links-row, .contact-btn, .contact-fb (+5 more)
+  - Diff stats: +814 / -31 lines across 5 file(s)
+- **Replace the confusing host-OS RAM guard (`minFreeRamMb` / `maxRamUsagePercent`)**
+  - Diff stats: +34 / -30 lines across 3 file(s)
 
 ## [v0.1.2] - 2026-12-29 — Update API endpoints (POST /api/auth/register)
 

@@ -165,6 +165,7 @@ app.get('/api/auth/status', (req, res) => {
     authRequired: true,
     authenticated: Boolean(user),
     user,
+    clientIp: getClientIp(req),
     allowPublicRegister: settings.allowPublicRegister,
     requireProxy: !ALLOW_DIRECT_IP,
     contact: settings.contact,
@@ -194,7 +195,7 @@ app.post('/api/auth/login', (req, res) => {
     security.reset(targetKey);
     const token = userManager.createAuthToken(user);
     setAuthCookie(req, res, token);
-    return res.json({ ok: true, authenticated: true, user });
+    return res.json({ ok: true, authenticated: true, user, clientIp: ip });
   } catch (err) {
     if (err.statusCode === 403) {
       return res.status(403).json({ error: err.message });
@@ -249,7 +250,7 @@ app.post('/api/auth/register', (req, res) => {
     security.consume(`register:${ip}`, burstPolicy);
     const token = userManager.createAuthToken(user);
     setAuthCookie(req, res, token);
-    return res.status(201).json({ ok: true, authenticated: true, user });
+    return res.status(201).json({ ok: true, authenticated: true, user, clientIp: ip });
   } catch (err) {
     return res.status(400).json({ error: err.message });
   }
@@ -328,6 +329,7 @@ app.get('/api/health', (req, res) => {
 
   const payload = {
     ok: true,
+    clientIp: getClientIp(req),
     uptimeSec: Math.round(process.uptime()),
     freej2meReady: fs.existsSync(FREEJ2ME_JAR),
     javaBridgeReady: fs.existsSync(path.join(JAVA_BRIDGE_BUILD, 'webj2me', 'WebRunner.class')),

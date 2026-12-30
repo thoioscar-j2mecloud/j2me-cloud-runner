@@ -25,6 +25,7 @@
     pointerDown: false,
     authRequired: true,
     user: null,
+    clientIp: '',
     allowPublicRegister: true,
     requireProxy: true,
     allowCustomPerf: false,
@@ -47,6 +48,7 @@
     adminShareJarWrap: document.getElementById('adminShareJarWrap'),
     chkUploadJarShared: document.getElementById('chkUploadJarShared'),
     inpAdminMaxSessionRamMb: document.getElementById('inpAdminMaxSessionRamMb'),
+    authClientIpHint: document.getElementById('authClientIpHint'),
     authContactBox: document.getElementById('authContactBox'),
     btnOpenContactModal: document.getElementById('btnOpenContactModal'),
     contactModal: document.getElementById('contactModal'),
@@ -411,6 +413,25 @@
     renderContactInto(els.contactModalBody, c);
   }
 
+  function renderUserPill() {
+    if (!els.userPill || !state.user) return;
+    const isAdmin = state.user.role === 'admin';
+    const ipTxt = state.clientIp ? ` · IP của bạn: ${state.clientIp}` : '';
+    els.userPill.textContent = `👤 ${state.user.username}${isAdmin ? ' (Admin)' : ''}${ipTxt}`;
+    els.userPill.title = state.clientIp ? 'Bấm để sao chép IP của bạn' : '';
+  }
+
+  function setClientIp(ip) {
+    const clean = String(ip || '').trim();
+    if (!clean) return;
+    state.clientIp = clean;
+    if (els.authClientIpHint) {
+      els.authClientIpHint.textContent = `IP của bạn: ${clean}`;
+      els.authClientIpHint.classList.remove('hidden');
+    }
+    renderUserPill();
+  }
+
   function applyUserUi(user) {
     state.user = user || null;
     const loggedIn = Boolean(user);
@@ -429,7 +450,7 @@
     }
     els.lanUrlPill.classList.toggle('hidden', !isAdmin);
     if (user) {
-      els.userPill.textContent = `👤 ${user.username}${isAdmin ? ' (Admin)' : ''}`;
+      renderUserPill();
       if (user.mustChangePassword) {
         toast('Admin đang dùng mật khẩu mặc định (admin123) — hãy bấm 🔑 Đổi MK ngay!', 'error');
       }
@@ -444,6 +465,7 @@
       state.allowPublicRegister = auth.allowPublicRegister !== false;
       state.requireProxy = auth.requireProxy !== false;
       els.authTabRegister.classList.toggle('hidden', !state.allowPublicRegister);
+      setClientIp(auth.clientIp);
       renderContactUi(auth.contact || {});
 
       if (!auth.authenticated || !auth.user) {
@@ -507,6 +529,9 @@
   }
 
   function updateHealthHeader(health) {
+    if (health.clientIp) {
+      setClientIp(health.clientIp);
+    }
     if (health.lanUrls && health.lanUrls.length > 0) {
       els.lanUrlPill.textContent = health.lanUrls[0];
       els.lanUrlPill.classList.remove('hidden');
@@ -522,7 +547,7 @@
       const ramPoolTxt = ram && ram.usedSessionRamMb !== undefined ? `Tổng RAM treo: ${ram.usedSessionRamMb} / ${limitTxt}` : '';
       els.serverStatsText.textContent = `${ramPoolTxt ? `${ramPoolTxt} · ` : ''}Máy trống ${health.memory.freeMb}/${health.memory.totalMb} MB`;
     } else {
-      els.serverStatsText.textContent = `Đang treo ${health.runningCount || 0}/${health.maxSessions || '?'} acc · Chế độ treo ngầm 24/7`;
+      els.serverStatsText.textContent = `Đang treo ${health.runningCount || 0}/${health.maxSessions || '?'} acc · Chế độ treo ngầm 24/24`;
     }
     if (health.allowCustomPerf !== undefined) {
       const nextCustom = Boolean(health.allowCustomPerf);
@@ -833,7 +858,7 @@
       const snapTxt = s.lastFrameAt ? ` · Ảnh nền: ${formatClock(s.lastFrameAt)}` : '';
       els.afkNoticeText.textContent = `✓ Đang treo liên tục ${formatUptime(s.uptimeMs)} (từ ${formatClock(s.startedAt)} · PID ${s.pid || '--'}${snapTxt}) — Tắt web vẫn chạy ngầm ${s.idleFps} FPS (xem 📜 Logs để kiểm chứng)`;
     } else {
-      els.afkNoticeText.textContent = `✓ Đóng tab trình duyệt game vẫn treo ngầm 24/7 (tự hạ xuống ${s.idleFps} FPS khi không xem)`;
+      els.afkNoticeText.textContent = `✓ Đóng tab trình duyệt game vẫn treo ngầm 24/24 (tự hạ xuống ${s.idleFps} FPS khi không xem)`;
     }
 
     const info = state.displayInfo || s.displayInfo;
@@ -1859,6 +1884,7 @@
       els.authOverlay.classList.add('hidden');
       els.authPassword.value = '';
       state.selectedSessionId = null;
+      setClientIp(res.clientIp);
       applyUserUi(res.user);
       await loadAllData();
       startPolling();
@@ -1894,6 +1920,7 @@
       els.regPassword.value = '';
       els.regPasswordConfirm.value = '';
       state.selectedSessionId = null;
+      setClientIp(res.clientIp);
       applyUserUi(res.user);
       await loadAllData();
       startPolling();
@@ -1903,6 +1930,18 @@
       els.regError.classList.remove('hidden');
     }
   });
+
+  if (els.userPill) {
+    els.userPill.addEventListener('click', async () => {
+      if (!state.clientIp) return;
+      try {
+        await copyToClipboard(state.clientIp);
+        toast(`Đã sao chép IP của bạn: ${state.clientIp}`, 'success');
+      } catch (err) {
+        toast(err.message || 'Không sao chép được', 'error');
+      }
+    });
+  }
 
   els.btnLogout.addEventListener('click', async () => {
     try {
