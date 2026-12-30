@@ -38,19 +38,25 @@ class UserManager {
     const defaults = {
       allowPublicRegister: true,
       defaultMaxSessions: 4,
-      minFreeRamMb: 512,
-      maxRamUsagePercent: 90,
+      maxTotalSessionRamMb: 2048,
     };
     try {
       if (fs.existsSync(this.settingsFile)) {
         const parsed = JSON.parse(fs.readFileSync(this.settingsFile, 'utf8'));
         if (parsed && typeof parsed === 'object') {
-          return {
+          const normalized = {
             allowPublicRegister: parsed.allowPublicRegister !== false,
             defaultMaxSessions: clampInt(parsed.defaultMaxSessions, 1, 100, defaults.defaultMaxSessions),
-            minFreeRamMb: clampInt(parsed.minFreeRamMb, 0, 32768, defaults.minFreeRamMb),
-            maxRamUsagePercent: clampInt(parsed.maxRamUsagePercent, 50, 100, defaults.maxRamUsagePercent),
+            maxTotalSessionRamMb: clampInt(parsed.maxTotalSessionRamMb, 0, 65536, defaults.maxTotalSessionRamMb),
           };
+          if (
+            parsed.maxTotalSessionRamMb === undefined ||
+            'minFreeRamMb' in parsed ||
+            'maxRamUsagePercent' in parsed
+          ) {
+            fs.writeFileSync(this.settingsFile, JSON.stringify(normalized, null, 2), 'utf8');
+          }
+          return normalized;
         }
       }
     } catch (err) {
@@ -143,11 +149,8 @@ class UserManager {
     if (patch.defaultMaxSessions !== undefined) {
       this.settings.defaultMaxSessions = clampInt(patch.defaultMaxSessions, 1, 100, this.settings.defaultMaxSessions);
     }
-    if (patch.minFreeRamMb !== undefined) {
-      this.settings.minFreeRamMb = clampInt(patch.minFreeRamMb, 0, 32768, this.settings.minFreeRamMb);
-    }
-    if (patch.maxRamUsagePercent !== undefined) {
-      this.settings.maxRamUsagePercent = clampInt(patch.maxRamUsagePercent, 50, 100, this.settings.maxRamUsagePercent);
+    if (patch.maxTotalSessionRamMb !== undefined) {
+      this.settings.maxTotalSessionRamMb = clampInt(patch.maxTotalSessionRamMb, 0, 65536, this.settings.maxTotalSessionRamMb);
     }
     this._saveSettings();
     return this.getSettings();

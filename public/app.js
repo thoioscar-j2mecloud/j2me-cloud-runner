@@ -44,8 +44,7 @@
     sharedJarsModalSection: document.getElementById('sharedJarsModalSection'),
     adminShareJarWrap: document.getElementById('adminShareJarWrap'),
     chkUploadJarShared: document.getElementById('chkUploadJarShared'),
-    inpAdminMinFreeRamMb: document.getElementById('inpAdminMinFreeRamMb'),
-    inpAdminMaxRamPct: document.getElementById('inpAdminMaxRamPct'),
+    inpAdminMaxSessionRamMb: document.getElementById('inpAdminMaxSessionRamMb'),
     authOverlay: document.getElementById('authOverlay'),
     authTabLogin: document.getElementById('authTabLogin'),
     authTabRegister: document.getElementById('authTabRegister'),
@@ -422,12 +421,13 @@
     if (els.proxyCountLabel) {
       els.proxyCountLabel.textContent = String(state.proxies.length);
     }
-    const rssPart = health.totalSessionRssMb ? ` · Acc ${health.totalSessionRssMb} MB` : '';
+    const ram = health.serverRam;
+    const limitTxt = ram && ram.maxTotalSessionRamMb > 0 ? `${ram.maxTotalSessionRamMb} MB` : 'Không giới hạn';
+    const ramPoolTxt = ram ? `Tổng RAM treo: ${ram.usedSessionRamMb} / ${limitTxt}` : '';
     if (health.memory) {
-      const guard = health.serverRam ? ` (${health.serverRam.usedPct}%/${health.serverRam.maxRamUsagePercent}%)` : '';
-      els.serverStatsText.textContent = `RAM trống ${health.memory.freeMb} MB / ${health.memory.totalMb} MB${guard}${rssPart}`;
+      els.serverStatsText.textContent = `${ramPoolTxt ? `${ramPoolTxt} · ` : ''}Máy trống ${health.memory.freeMb}/${health.memory.totalMb} MB`;
     } else {
-      els.serverStatsText.textContent = `Tối đa ${health.maxSessions || '?'} acc · ${health.runningCount || 0} đang treo${rssPart}`;
+      els.serverStatsText.textContent = `Của bạn ${health.runningCount || 0}/${health.maxSessions || '?'} acc · ${ramPoolTxt || `Acc ${health.totalSessionRssMb || 0} MB`}`;
     }
     if (health.allowCustomPerf !== undefined) {
       const nextCustom = Boolean(health.allowCustomPerf);
@@ -1849,16 +1849,14 @@
     const data = await api('/api/admin/overview');
     const sys = data.system;
     const ram = sys.ramStatus || {};
-    const fullBadge = ram.isFull ? ' · ⚠️ ĐANG ĐẦY RAM (ĐÃ KHÓA TẠO MỚI)' : '';
+    const limitTxt = ram.maxTotalSessionRamMb > 0 ? `${ram.maxTotalSessionRamMb} MB` : 'Không giới hạn';
+    const fullBadge = ram.isFull ? ' · ⚠️ ĐÃ CHẠM GIỚI HẠN (KHÓA TẠO MỚI)' : '';
     els.adminStatsBar.textContent =
-      `Hệ thống: RAM trống ${sys.freeMb}/${sys.totalMb} MB (${sys.usedPct || 0}% · ngưỡng ${ram.minFreeRamMb ?? 512}MB / ${ram.maxRamUsagePercent ?? 90}%)${fullBadge} · Acc ăn ${sys.totalSessionRssMb} MB · Đang treo ${sys.totalRunning}/${sys.totalSessions} tab · Tổng ${sys.totalProxies} proxy`;
+      `Tổng RAM tất cả acc đang chạy: ${ram.usedSessionRamMb ?? sys.totalSessionRssMb} / ${limitTxt} (${ram.usedPct || 0}%)${fullBadge} · Đang treo ${sys.totalRunning}/${sys.totalSessions} tab · Tổng ${sys.totalProxies} proxy · Máy trống ${sys.freeMb}/${sys.totalMb} MB`;
     els.chkAdminAllowRegister.checked = Boolean(data.settings.allowPublicRegister);
     els.inpAdminDefaultMaxSessions.value = data.settings.defaultMaxSessions || 4;
-    if (els.inpAdminMinFreeRamMb) {
-      els.inpAdminMinFreeRamMb.value = data.settings.minFreeRamMb !== undefined ? data.settings.minFreeRamMb : 512;
-    }
-    if (els.inpAdminMaxRamPct) {
-      els.inpAdminMaxRamPct.value = data.settings.maxRamUsagePercent !== undefined ? data.settings.maxRamUsagePercent : 90;
+    if (els.inpAdminMaxSessionRamMb) {
+      els.inpAdminMaxSessionRamMb.value = data.settings.maxTotalSessionRamMb !== undefined ? data.settings.maxTotalSessionRamMb : 2048;
     }
     renderAdminUsers(data.users || []);
   }
@@ -2097,8 +2095,7 @@
         body: JSON.stringify({
           allowPublicRegister: els.chkAdminAllowRegister.checked,
           defaultMaxSessions: Number(els.inpAdminDefaultMaxSessions.value),
-          minFreeRamMb: els.inpAdminMinFreeRamMb ? Number(els.inpAdminMinFreeRamMb.value) : 512,
-          maxRamUsagePercent: els.inpAdminMaxRamPct ? Number(els.inpAdminMaxRamPct.value) : 90,
+          maxTotalSessionRamMb: els.inpAdminMaxSessionRamMb ? Number(els.inpAdminMaxSessionRamMb.value) : 2048,
         }),
       });
       state.allowPublicRegister = res.settings.allowPublicRegister;

@@ -218,9 +218,14 @@ app.get('/api/health', (req, res) => {
     requireProxy: !ALLOW_DIRECT_IP,
     autoResume: process.env.AUTO_RESUME_SESSIONS !== 'false',
     port: PORT,
-    serverRam: req.user.role === 'admin'
-      ? ramStatus
-      : { isFull: ramStatus.isFull, reason: ramStatus.reason, usedPct: ramStatus.usedPct },
+    serverRam: {
+      usedSessionRamMb: ramStatus.usedSessionRamMb,
+      maxTotalSessionRamMb: ramStatus.maxTotalSessionRamMb,
+      runningCount: ramStatus.runningCount,
+      usedPct: ramStatus.usedPct,
+      isFull: ramStatus.isFull,
+      reason: ramStatus.reason,
+    },
   };
 
   if (req.user.role === 'admin') {
@@ -295,8 +300,7 @@ app.patch('/api/admin/settings', requireAdmin, (req, res) => {
     const settings = userManager.updateSettings({
       allowPublicRegister: body.allowPublicRegister,
       defaultMaxSessions: body.defaultMaxSessions,
-      minFreeRamMb: body.minFreeRamMb,
-      maxRamUsagePercent: body.maxRamUsagePercent,
+      maxTotalSessionRamMb: body.maxTotalSessionRamMb,
     });
     return res.json({ settings });
   } catch (err) {
