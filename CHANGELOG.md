@@ -1,7 +1,20 @@
 # Changelog
 
 All notable changes to **J2ME Cloud Runner** are documented in this file.
-Published releases below cover `v0.1.0` through `v0.1.3` (4 release(s)).
+Published releases below cover `v0.1.0` through `v0.1.4` (5 release(s)).
+
+## [v0.1.4] - 2026-12-31 — Add custom naming during `.jar` upload and renaming anytime
+
+- **Add custom naming during `.jar` upload and renaming anytime**
+  - API routes: PATCH /api/jars/:id
+  - JS functions: renameJar
+  - Diff stats: +58 / -2 lines across 2 file(s)
+- **Update web client controls (renderModalJarGroup, renderSharedModalJars)**
+  - JS functions: renderModalJarGroup, renderSharedModalJars
+  - CSS rules: .btn-danger-soft
+  - Diff stats: +49 / -13 lines across 2 file(s)
+- **Enforce default resolution/FPS limits and add direct JAR deletion**
+  - Diff stats: +25 / -3 lines across 1 file(s)
 
 ## [v0.1.3] - 2026-12-30 — Implement anti-DoS rate limiting, anti-enumeration & account hardening
 

@@ -648,9 +648,11 @@ app.post('/api/jars/upload', upload.single('jar'), (req, res) => {
       return res.status(400).json({ error: `Mỗi tài khoản khách chỉ được upload tối đa ${MAX_PRIVATE_JARS_PER_USER} file .jar riêng` });
     }
     const wantsShared = isAdmin && !(req.body && req.body.shared === 'false');
+    const customName = (req.body && req.body.customName) || '';
     const jar = jarManager.saveUploadedJar(req.file.path, req.file.originalname, {
       ownerId: wantsShared ? null : req.user.id,
       shared: wantsShared,
+      customName,
     });
     return res.status(201).json({ jar });
   } catch (err) {
@@ -662,8 +664,25 @@ app.post('/api/jars/upload', upload.single('jar'), (req, res) => {
 app.post('/api/jars/import', requireAdmin, (req, res) => {
   try {
     const filePath = req.body && req.body.filePath;
-    const jar = jarManager.importLocalJar(filePath);
+    const customName = (req.body && req.body.customName) || '';
+    const jar = jarManager.importLocalJar(filePath, { customName });
     return res.status(201).json({ jar });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+app.patch('/api/jars/:id', (req, res) => {
+  const jar = jarManager.getJar(req.params.id);
+  if (!jar) {
+    return res.status(404).json({ error: 'Không tìm thấy file .jar' });
+  }
+  if (!jarManager.canDeleteJar(jar, req.user)) {
+    return res.status(403).json({ error: 'Bạn không có quyền đổi tên file .jar dùng chung của hệ thống' });
+  }
+  try {
+    const updated = jarManager.renameJar(req.params.id, req.body && req.body.name);
+    return res.json({ jar: updated });
   } catch (err) {
     return res.status(400).json({ error: err.message });
   }

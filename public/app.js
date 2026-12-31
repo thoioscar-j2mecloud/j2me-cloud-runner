@@ -49,6 +49,7 @@
     privateJarsModalSection: document.getElementById('privateJarsModalSection'),
     adminShareJarWrap: document.getElementById('adminShareJarWrap'),
     chkUploadJarShared: document.getElementById('chkUploadJarShared'),
+    jarCustomName: document.getElementById('jarCustomName'),
     inpAdminMaxSessionRamMb: document.getElementById('inpAdminMaxSessionRamMb'),
     authClientIpHint: document.getElementById('authClientIpHint'),
     authContactBox: document.getElementById('authContactBox'),
@@ -755,11 +756,16 @@
             <div class="card-actions">
               <button class="btn btn-sm btn-primary" style="flex:1" data-jar-create="${j.id}">+ Treo file này</button>
               ${canDel
-                ? `<button class="btn btn-sm btn-danger-soft" data-jar-delete="${j.id}" title="Xóa file .JAR này">🗑 Xóa</button>`
+                ? `<button class="btn btn-sm btn-secondary" data-jar-rename="${j.id}" title="Đổi tên hiển thị">✏️</button>
+                   <button class="btn btn-sm btn-danger-soft" data-jar-delete="${j.id}" title="Xóa file .JAR này">🗑 Xóa</button>`
                 : `<span class="usage-badge" title="Game có sẵn do Admin cung cấp">Admin</span>`}
             </div>
           `;
           card.querySelector('[data-jar-create]').addEventListener('click', () => openSessionModal(j.id));
+          const renameBtn = card.querySelector('[data-jar-rename]');
+          if (renameBtn) {
+            renameBtn.addEventListener('click', () => renameJar(j));
+          }
           const delBtn = card.querySelector('[data-jar-delete]');
           if (delBtn) {
             delBtn.addEventListener('click', () => deleteJar(j.id));
@@ -1522,6 +1528,7 @@
         </div>
         <div class="admin-user-actions">
           <button type="button" class="btn btn-xs btn-primary" data-modal-jar-use="${j.id}">+ Treo ngay</button>
+          ${canDel ? `<button type="button" class="btn btn-xs btn-secondary" data-modal-jar-rename="${j.id}">✏️ Đổi tên</button>` : ''}
           ${canDel ? `<button type="button" class="btn btn-xs btn-danger-soft" data-modal-jar-del="${j.id}">🗑 Xóa</button>` : ''}
         </div>
       `;
@@ -1529,6 +1536,10 @@
         els.jarModal.classList.add('hidden');
         openSessionModal(j.id);
       });
+      const renameBtn = card.querySelector('[data-modal-jar-rename]');
+      if (renameBtn) {
+        renameBtn.addEventListener('click', () => renameJar(j));
+      }
       const delBtn = card.querySelector('[data-modal-jar-del]');
       if (delBtn) {
         delBtn.addEventListener('click', () => deleteJar(j.id));
@@ -1556,6 +1567,9 @@
     els.jarModalError.classList.add('hidden');
     if (els.chkUploadJarShared) {
       els.chkUploadJarShared.checked = Boolean(state.user && state.user.role === 'admin');
+    }
+    if (els.jarCustomName) {
+      els.jarCustomName.value = '';
     }
     renderSharedModalJars();
     els.jarModal.classList.remove('hidden');
@@ -1849,9 +1863,16 @@
     if (state.user && state.user.role === 'admin' && els.chkUploadJarShared) {
       fd.append('shared', els.chkUploadJarShared.checked ? 'true' : 'false');
     }
+    const customName = els.jarCustomName ? els.jarCustomName.value.trim() : '';
+    if (customName) {
+      fd.append('customName', customName);
+    }
     fd.append('jar', file);
     try {
       const data = await api('/api/jars/upload', { method: 'POST', body: fd });
+      if (els.jarCustomName) {
+        els.jarCustomName.value = '';
+      }
       els.jarModal.classList.add('hidden');
       toast(`Đã thêm ${data.jar.midletName} (${data.jar.originalName})`, 'success');
       await loadAllData();
@@ -1903,6 +1924,22 @@
       els.jarModalError.classList.remove('hidden');
     }
   });
+
+  async function renameJar(jar) {
+    if (!jar) return;
+    const nextName = prompt('Nhập tên hiển thị mới cho file .JAR:', jar.midletName || '');
+    if (nextName === null) return;
+    try {
+      const data = await api(`/api/jars/${jar.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name: nextName }),
+      });
+      toast(`Đã đổi tên file .JAR thành "${data.jar.midletName}"`, 'success');
+      await loadAllData();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
 
   async function deleteJar(id) {
     if (!confirm('Xóa file .JAR này khỏi kho? (Các phiên đã tạo dùng file này sẽ không chạy được nữa)')) return;
