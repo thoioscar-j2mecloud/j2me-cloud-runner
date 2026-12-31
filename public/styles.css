@@ -66,6 +66,15 @@ code {
 .btn-success:hover { background: #15803d; }
 .btn-danger { background: #dc2626; border-color: #dc2626; color: #fff; }
 .btn-danger:hover { background: #b91c1c; }
+.btn-danger-soft {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.38);
+  color: #fca5a5;
+}
+.btn-danger-soft:hover {
+  background: rgba(239, 68, 68, 0.28);
+  color: #fff;
+}
 .btn-ghost { background: transparent; border-color: transparent; color: var(--muted); }
 .btn-ghost:hover, .btn-ghost.active { background: var(--bg-hover); color: var(--text); border-color: var(--border); }
 

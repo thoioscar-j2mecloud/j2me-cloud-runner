@@ -45,6 +45,8 @@
     lockedPerfModalNotice: document.getElementById('lockedPerfModalNotice'),
     modalSharedJarList: document.getElementById('modalSharedJarList'),
     sharedJarsModalSection: document.getElementById('sharedJarsModalSection'),
+    modalPrivateJarList: document.getElementById('modalPrivateJarList'),
+    privateJarsModalSection: document.getElementById('privateJarsModalSection'),
     adminShareJarWrap: document.getElementById('adminShareJarWrap'),
     chkUploadJarShared: document.getElementById('chkUploadJarShared'),
     inpAdminMaxSessionRamMb: document.getElementById('inpAdminMaxSessionRamMb'),
@@ -705,7 +707,7 @@
             ${s.status === 'stopped'
               ? `<button class="btn btn-sm btn-success" style="flex:1" data-action="start" data-id="${s.id}">▶ Chạy treo</button>`
               : `<button class="btn btn-sm btn-danger" style="flex:1" data-action="stop" data-id="${s.id}">✕ Đóng phiên</button>`}
-            <button class="btn btn-sm btn-ghost danger-text" data-action="delete" data-id="${s.id}" title="Xóa hẳn phiên treo và dữ liệu RMS">🗑 Xóa</button>
+            <button class="btn btn-sm btn-danger-soft" data-action="delete" data-id="${s.id}" title="Xóa hẳn phiên treo và dữ liệu RMS">🗑 Xóa</button>
           </div>
         `;
         card.addEventListener('click', (e) => {
@@ -753,7 +755,7 @@
             <div class="card-actions">
               <button class="btn btn-sm btn-primary" style="flex:1" data-jar-create="${j.id}">+ Treo file này</button>
               ${canDel
-                ? `<button class="btn btn-sm btn-ghost danger-text" data-jar-delete="${j.id}" title="Xóa file">🗑</button>`
+                ? `<button class="btn btn-sm btn-danger-soft" data-jar-delete="${j.id}" title="Xóa file .JAR này">🗑 Xóa</button>`
                 : `<span class="usage-badge" title="Game có sẵn do Admin cung cấp">Admin</span>`}
             </div>
           `;
@@ -768,8 +770,11 @@
 
       const sharedJars = state.jars.filter((j) => j.shared || !j.ownerId);
       const privateJars = state.jars.filter((j) => !j.shared && j.ownerId);
+      const privateTitle = state.user && state.user.role === 'admin'
+        ? '📁 Bản riêng / Khách tải lên'
+        : '📁 Bản riêng của bạn';
       renderJarGroup('⭐ Bản có sẵn (Admin)', sharedJars);
-      renderJarGroup('📁 Bản riêng của bạn', privateJars);
+      renderJarGroup(privateTitle, privateJars);
     }
   }
 
@@ -1499,15 +1504,15 @@
     els.sessionModal.classList.remove('hidden');
   }
 
-  function renderSharedModalJars() {
-    if (!els.modalSharedJarList) return;
-    const sharedJars = state.jars.filter((j) => j.shared || !j.ownerId);
-    els.modalSharedJarList.innerHTML = '';
-    if (sharedJars.length === 0) {
-      els.modalSharedJarList.innerHTML = '<div class="muted small">Chưa có bản .JAR dùng chung nào từ Admin.</div>';
+  function renderModalJarGroup(container, items, emptyText) {
+    if (!container) return;
+    container.innerHTML = '';
+    if (items.length === 0) {
+      container.innerHTML = `<div class="muted small">${escapeHtml(emptyText)}</div>`;
       return;
     }
-    for (const j of sharedJars) {
+    for (const j of items) {
+      const canDel = state.user && (state.user.role === 'admin' || (j.ownerId && j.ownerId === state.user.id));
       const card = document.createElement('div');
       card.className = 'active-row';
       card.innerHTML = `
@@ -1515,14 +1520,36 @@
           <span class="active-row-name">${escapeHtml(j.midletName)} <span class="muted small">v${escapeHtml(j.midletVersion)}</span></span>
           <span class="active-row-sub">${escapeHtml(j.originalName)} · ${formatBytes(j.size)}</span>
         </div>
-        <button type="button" class="btn btn-xs btn-primary">+ Treo ngay</button>
+        <div class="admin-user-actions">
+          <button type="button" class="btn btn-xs btn-primary" data-modal-jar-use="${j.id}">+ Treo ngay</button>
+          ${canDel ? `<button type="button" class="btn btn-xs btn-danger-soft" data-modal-jar-del="${j.id}">🗑 Xóa</button>` : ''}
+        </div>
       `;
-      card.querySelector('button').addEventListener('click', () => {
+      card.querySelector('[data-modal-jar-use]').addEventListener('click', () => {
         els.jarModal.classList.add('hidden');
         openSessionModal(j.id);
       });
-      els.modalSharedJarList.appendChild(card);
+      const delBtn = card.querySelector('[data-modal-jar-del]');
+      if (delBtn) {
+        delBtn.addEventListener('click', () => deleteJar(j.id));
+      }
+      container.appendChild(card);
     }
+  }
+
+  function renderSharedModalJars() {
+    const sharedJars = state.jars.filter((j) => j.shared || !j.ownerId);
+    const privateJars = state.jars.filter((j) => !j.shared && j.ownerId);
+    renderModalJarGroup(
+      els.modalSharedJarList,
+      sharedJars,
+      'Chưa có bản .JAR dùng chung nào từ Admin.'
+    );
+    renderModalJarGroup(
+      els.modalPrivateJarList,
+      privateJars,
+      'Chưa có file .JAR riêng nào đã tải lên.'
+    );
   }
 
   function openJarModal() {
