@@ -328,6 +328,7 @@
         .map(([val, label]) => `<option value="${val}">${label}</option>`)
         .join('');
       els.selectFpsProfile.disabled = false;
+      els.selectResolution.disabled = false;
       if (fullOpts.some(([v]) => v === prevFpsVal)) {
         els.selectFpsProfile.value = prevFpsVal;
       }
@@ -335,6 +336,12 @@
       els.selectFpsProfile.innerHTML = '<option value="24/4" selected>FPS 24 / Ngầm 4 (Tối ưu)</option>';
       els.selectFpsProfile.value = '24/4';
       els.selectFpsProfile.disabled = true;
+      els.selectResolution.value = '240x320';
+      els.selectResolution.disabled = true;
+      els.sessResPreset.value = '240x320';
+      els.customResRow.classList.add('hidden');
+      els.sessWidth.value = 240;
+      els.sessHeight.value = 320;
       els.sessMaxMem.value = 128;
       els.sessActiveFps.value = 24;
       els.sessIdleFps.value = 4;
@@ -696,8 +703,9 @@
           <div class="proxy-chip">🌐 ${escapeHtml((s.proxyLabel || '⚠ Chưa gán Proxy') + (s.proxyExitIp ? ` → ${s.proxyExitIp}` : ''))}</div>
           <div class="card-actions">
             ${s.status === 'stopped'
-              ? `<button class="btn btn-sm btn-success full-width" data-action="start" data-id="${s.id}">▶ Chạy treo</button>`
-              : `<button class="btn btn-sm btn-danger full-width" data-action="stop" data-id="${s.id}">✕ Đóng phiên đang treo</button>`}
+              ? `<button class="btn btn-sm btn-success" style="flex:1" data-action="start" data-id="${s.id}">▶ Chạy treo</button>`
+              : `<button class="btn btn-sm btn-danger" style="flex:1" data-action="stop" data-id="${s.id}">✕ Đóng phiên</button>`}
+            <button class="btn btn-sm btn-ghost danger-text" data-action="delete" data-id="${s.id}" title="Xóa hẳn phiên treo và dữ liệu RMS">🗑 Xóa</button>
           </div>
         `;
         card.addEventListener('click', (e) => {
@@ -773,6 +781,19 @@
       } else if (action === 'stop') {
         await api(`/api/sessions/${id}/stop`, { method: 'POST' });
         toast('Đã đóng phiên đang treo');
+      } else if (action === 'delete') {
+        const target = state.sessions.find((s) => s.id === id);
+        const label = target ? target.name : id;
+        if (!confirm(`Xóa hẳn phiên "${label}" và dữ liệu RMS riêng?`)) return;
+        await api(`/api/sessions/${id}`, { method: 'DELETE' });
+        if (state.selectedSessionId === id) {
+          disconnectWebSocket();
+          state.selectedSessionId = null;
+          localStorage.removeItem('j2me_selected_session');
+        }
+        toast(`Đã xóa phiên "${label}"`);
+        await loadAllData();
+        return;
       }
       await loadAllData();
       if (id === state.selectedSessionId) {
@@ -1398,6 +1419,7 @@
               ? `<button class="btn btn-sm btn-success" style="flex:1" data-grid-act="start">▶ Chạy</button>`
               : `<button class="btn btn-sm btn-danger" style="flex:1" data-grid-act="stop">✕ Đóng phiên</button>`}
             <button class="btn btn-sm btn-secondary" data-grid-act="open">Điều khiển</button>
+            <button class="btn btn-sm btn-ghost danger-text" data-grid-act="delete" title="Xóa hẳn phiên này">🗑</button>
           </div>
         </div>
       `;
@@ -1406,7 +1428,7 @@
         if (btn) {
           e.stopPropagation();
           const act = btn.dataset.gridAct;
-          if (act === 'start' || act === 'stop') {
+          if (act === 'start' || act === 'stop' || act === 'delete') {
             handleQuickSessionAction(act, s.id);
             return;
           }
