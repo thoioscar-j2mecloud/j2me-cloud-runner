@@ -17,7 +17,13 @@ class JarManager {
         const raw = fs.readFileSync(this.indexPath, 'utf8');
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
-          return parsed.filter((j) => j && j.id && fs.existsSync(this.getJarFilePath(j.id)));
+          return parsed
+            .filter((j) => j && j.id && fs.existsSync(this.getJarFilePath(j.id)))
+            .map((j) => ({
+              ...j,
+              ownerId: j.ownerId || null,
+              shared: j.shared !== undefined ? Boolean(j.shared) : !j.ownerId,
+            }));
         }
       }
     } catch (err) {
@@ -34,8 +40,27 @@ class JarManager {
     return path.join(this.jarsDir, `${id}.jar`);
   }
 
-  listJars() {
-    return this.jars.map((j) => ({ ...j }));
+  canAccessJar(jar, user) {
+    if (!jar) return false;
+    if (!user || user.role === 'admin') return true;
+    return jar.shared === true || !jar.ownerId || jar.ownerId === user.id;
+  }
+
+  canDeleteJar(jar, user) {
+    if (!jar) return false;
+    if (!user || user.role === 'admin') return true;
+    return Boolean(jar.ownerId && jar.ownerId === user.id);
+  }
+
+  countPrivateJarsByOwner(ownerId) {
+    if (!ownerId) return 0;
+    return this.jars.filter((j) => j.ownerId === ownerId && !j.shared).length;
+  }
+
+  listJars(user = null) {
+    return this.jars
+      .filter((j) => this.canAccessJar(j, user))
+      .map((j) => ({ ...j }));
   }
 
   getJar(id) {
@@ -112,7 +137,7 @@ class JarManager {
     };
   }
 
-  _registerJarFile(sourcePath, originalName, moveSource) {
+  _registerJarFile(sourcePath, originalName, moveSource, { ownerId = null, shared = false, customName = '' } = {}) {
     const id = `jar_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
     const destPath = this.getJarFilePath(id);
     try {
@@ -128,8 +153,14 @@ class JarManager {
       }
 
       const meta = this._inspectJar(destPath, originalName);
+      const cleanCustom = cleanJarDisplayName(customName);
+      if (cleanCustom) {
+        meta.midletName = cleanCustom;
+      }
       const record = {
         id,
+        ownerId: ownerId || null,
+        shared: Boolean(shared),
         ...meta,
         addedAt: new Date().toISOString(),
       };
@@ -147,12 +178,12 @@ class JarManager {
     }
   }
 
-  saveUploadedJar(tempFilePath, originalName) {
+  saveUploadedJar(tempFilePath, originalName, { ownerId = null, shared = false, customName = '' } = {}) {
     const cleanName = path.basename(originalName || 'game.jar');
-    return this._registerJarFile(tempFilePath, cleanName, true);
+    return this._registerJarFile(tempFilePath, cleanName, true, { ownerId, shared, customName });
   }
 
-  importLocalJar(absFilePath) {
+  importLocalJar(absFilePath, { customName = '' } = {}) {
     if (!absFilePath || typeof absFilePath !== 'string') {
       throw new Error('Thiếu đường dẫn file .jar');
     }
@@ -167,7 +198,21 @@ class JarManager {
     if (path.extname(resolved).toLowerCase() !== '.jar') {
       throw new Error('Chỉ hỗ trợ file đuôi .jar');
     }
-    return this._registerJarFile(resolved, path.basename(resolved), false);
+    return this._registerJarFile(resolved, path.basename(resolved), false, { ownerId: null, shared: true, customName });
+  }
+
+  renameJar(id, newName) {
+    const jar = this.jars.find((j) => j.id === id);
+    if (!jar) {
+      throw new Error('Không tìm thấy file .jar');
+    }
+    const clean = cleanJarDisplayName(newName);
+    if (!clean) {
+      throw new Error('Tên hiển thị không được để trống');
+    }
+    jar.midletName = clean;
+    this._saveIndex();
+    return { ...jar };
   }
 
   deleteJar(id) {
@@ -183,6 +228,10 @@ class JarManager {
     }
     return true;
   }
+}
+
+function cleanJarDisplayName(raw) {
+  return String(raw || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 80);
 }
 
 module.exports = JarManager;

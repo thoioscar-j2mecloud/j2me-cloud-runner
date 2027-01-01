@@ -17,7 +17,20 @@ class ProxyManager {
       if (fs.existsSync(this.proxiesFile)) {
         const parsed = JSON.parse(fs.readFileSync(this.proxiesFile, 'utf8'));
         if (Array.isArray(parsed)) {
-          return parsed.filter((p) => p && p.id && p.host && p.port);
+          let migrated = false;
+          const list = parsed
+            .filter((p) => p && p.id && p.host && p.port)
+            .map((p) => {
+              if (!p.ownerId) {
+                migrated = true;
+                return { ...p, ownerId: 'usr_admin' };
+              }
+              return p;
+            });
+          if (migrated) {
+            fs.writeFileSync(this.proxiesFile, JSON.stringify(list, null, 2), 'utf8');
+          }
+          return list;
         }
       }
     } catch (err) {
@@ -35,6 +48,7 @@ class ProxyManager {
     const activeBy = usedBy.filter((s) => s.status === 'running' || s.status === 'starting');
     return {
       id: p.id,
+      ownerId: p.ownerId || 'usr_admin',
       type: p.type,
       host: p.host,
       port: p.port,
@@ -48,18 +62,23 @@ class ProxyManager {
     };
   }
 
-  listProxies(sessions = []) {
-    return this.proxies.map((p) => this._sanitize(p, sessions));
+  listProxies(sessions = [], ownerId = null) {
+    const list = ownerId ? this.proxies.filter((p) => p.ownerId === ownerId) : this.proxies;
+    return list.map((p) => this._sanitize(p, sessions));
   }
 
-  getProxy(id) {
+  getProxy(id, ownerId = null) {
     const found = this.proxies.find((p) => p.id === id);
-    return found ? { ...found } : null;
+    if (!found) return null;
+    if (ownerId && found.ownerId !== ownerId) return null;
+    return { ...found };
   }
 
-  getPublicProxy(id, sessions = []) {
+  getPublicProxy(id, sessions = [], ownerId = null) {
     const found = this.proxies.find((p) => p.id === id);
-    return found ? this._sanitize(found, sessions) : null;
+    if (!found) return null;
+    if (ownerId && found.ownerId !== ownerId) return null;
+    return this._sanitize(found, sessions);
   }
 
   parseProxyLine(rawLine, defaultType = 'socks5') {
@@ -148,11 +167,15 @@ class ProxyManager {
     };
   }
 
-  addBulkProxies(text, defaultType = 'socks5', sessions = []) {
+  addBulkProxies(text, defaultType = 'socks5', sessions = [], ownerId = 'usr_admin', maxProxies = 0) {
     const rawLines = String(text || '').split(/\r?\n/);
+    if (rawLines.length > 500) {
+      throw new Error('Mỗi lần chỉ được dán tối đa 500 dòng proxy');
+    }
     const added = [];
     const updated = [];
     const errors = [];
+    let currentOwned = this.proxies.filter((p) => p.ownerId === ownerId).length;
 
     for (let i = 0; i < rawLines.length; i++) {
       const raw = rawLines[i].trim();
@@ -163,6 +186,7 @@ class ProxyManager {
 
         const existing = this.proxies.find(
           (p) =>
+            p.ownerId === ownerId &&
             p.type === parsed.type &&
             p.host.toLowerCase() === parsed.host.toLowerCase() &&
             p.port === parsed.port &&
@@ -173,13 +197,18 @@ class ProxyManager {
           if (parsed.label) existing.label = parsed.label;
           updated.push(this._sanitize(existing, sessions));
         } else {
+          if (maxProxies > 0 && currentOwned >= maxProxies) {
+            throw new Error(`Kho proxy tối đa ${maxProxies} dòng mỗi tài khoản`);
+          }
           const rec = {
             id: `px_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
+            ownerId,
             ...parsed,
             createdAt: new Date().toISOString(),
             lastCheck: null,
           };
           this.proxies.push(rec);
+          currentOwned += 1;
           added.push(this._sanitize(rec, sessions));
         }
       } catch (err) {
@@ -198,20 +227,31 @@ class ProxyManager {
       added,
       updated,
       errors,
-      proxies: this.listProxies(sessions),
+      proxies: this.listProxies(sessions, ownerId),
     };
   }
 
-  deleteProxy(id) {
-    const idx = this.proxies.findIndex((p) => p.id === id);
+  deleteProxy(id, ownerId = null) {
+    const idx = this.proxies.findIndex((p) => p.id === id && (!ownerId || p.ownerId === ownerId));
     if (idx === -1) return false;
     this.proxies.splice(idx, 1);
     this._saveProxies();
     return true;
   }
 
-  async checkProxy(id, opts = {}, sessions = []) {
-    const proxy = this.proxies.find((p) => p.id === id);
+  deleteProxiesByOwner(ownerId) {
+    if (!ownerId) return 0;
+    const before = this.proxies.length;
+    this.proxies = this.proxies.filter((p) => p.ownerId !== ownerId);
+    const removed = before - this.proxies.length;
+    if (removed > 0) {
+      this._saveProxies();
+    }
+    return removed;
+  }
+
+  async checkProxy(id, opts = {}, sessions = [], ownerId = null) {
+    const proxy = this.proxies.find((p) => p.id === id && (!ownerId || p.ownerId === ownerId));
     if (!proxy) {
       throw new Error('Không tìm thấy proxy');
     }
@@ -268,11 +308,12 @@ class ProxyManager {
     return this._sanitize(proxy, sessions);
   }
 
-  async checkAllProxies(opts = {}, sessions = []) {
+  async checkAllProxies(opts = {}, sessions = [], ownerId = null) {
     const results = [];
-    for (const p of this.proxies) {
+    const targets = ownerId ? this.proxies.filter((p) => p.ownerId === ownerId) : this.proxies;
+    for (const p of targets) {
       try {
-        results.push(await this.checkProxy(p.id, opts, sessions));
+        results.push(await this.checkProxy(p.id, opts, sessions, ownerId));
       } catch (_) {}
     }
     return results;

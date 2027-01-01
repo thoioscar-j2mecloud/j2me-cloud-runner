@@ -56,10 +56,17 @@ public final class ProxyConfig {
                 System.setProperty("socksProxyVersion", "5");
             }
             if (!USER.isEmpty()) {
+                System.setProperty("java.net.socks.username", USER);
+                System.setProperty("java.net.socks.password", PASS);
                 Authenticator.setDefault(new Authenticator() {
                     @Override
                     protected PasswordAuthentication getPasswordAuthentication() {
-                        if (getRequestorType() == RequestorType.PROXY) {
+                        RequestorType rt = getRequestorType();
+                        String proto = getRequestingProtocol();
+                        String prompt = getRequestingPrompt();
+                        boolean isSocks = (proto != null && proto.toUpperCase().startsWith("SOCKS"))
+                            || (prompt != null && prompt.toUpperCase().contains("SOCKS"));
+                        if (rt == RequestorType.PROXY || isSocks) {
                             return new PasswordAuthentication(USER, PASS.toCharArray());
                         }
                         return null;

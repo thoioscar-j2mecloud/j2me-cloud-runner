@@ -3,16 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>J2ME Cloud Runner — Treo Game Web 24/7</title>
-  <link rel="stylesheet" href="styles.css" />
+  <title>J2ME Cloud Runner — Treo Game Web 24/24</title>
+  <link rel="stylesheet" href="styles.css?v=3" />
 </head>
 <body>
   <!-- Auth Overlay -->
   <div id="authOverlay" class="overlay hidden">
     <div class="modal-card auth-card">
-      <h2>🔒 Đăng nhập J2ME Cloud Runner</h2>
-      <p class="muted">Máy chủ đang bật bảo vệ bằng mật khẩu (<code>WEB_PASSWORD</code>).</p>
+      <h2>🔒 J2ME Cloud Runner</h2>
+      <p class="muted small" style="margin:0">Mỗi khách hàng có kho Proxy &amp; phiên treo riêng biệt (IP gốc máy chủ đã khóa).</p>
+      <div class="auth-tabs">
+        <button type="button" id="authTabLogin" class="auth-tab active">Đăng nhập</button>
+        <button type="button" id="authTabRegister" class="auth-tab hidden">Đăng ký tài khoản</button>
+      </div>
+
       <form id="authForm">
+        <label class="field">
+          <span>Tên đăng nhập</span>
+          <input type="text" id="authUsername" placeholder="Nhập tên đăng nhập..." required autocomplete="username" />
+        </label>
         <label class="field">
           <span>Mật khẩu</span>
           <input type="password" id="authPassword" placeholder="Nhập mật khẩu..." required autocomplete="current-password" />
@@ -20,6 +29,26 @@
         <div id="authError" class="error-text hidden"></div>
         <button type="submit" class="btn btn-primary full-width">Đăng nhập</button>
       </form>
+
+      <form id="registerForm" class="hidden">
+        <label class="field">
+          <span>Tên đăng nhập mới (3–30 ký tự)</span>
+          <input type="text" id="regUsername" placeholder="VD: khach01" required autocomplete="username" />
+        </label>
+        <label class="field">
+          <span>Mật khẩu (≥ 6 ký tự, gồm cả chữ và số)</span>
+          <input type="password" id="regPassword" placeholder="VD: matkhau123" required autocomplete="new-password" />
+        </label>
+        <label class="field">
+          <span>Nhập lại mật khẩu</span>
+          <input type="password" id="regPasswordConfirm" placeholder="Nhập lại mật khẩu..." required autocomplete="new-password" />
+        </label>
+        <div id="regError" class="error-text hidden"></div>
+        <button type="submit" class="btn btn-success full-width">Tạo tài khoản mới</button>
+      </form>
+
+      <div id="authClientIpHint" class="muted small hidden" style="text-align:center"></div>
+      <div id="authContactBox" class="auth-contact-box hidden"></div>
     </div>
   </div>
 
@@ -29,13 +58,15 @@
       <div class="brand-logo">J2</div>
       <div>
         <div class="brand-title">J2ME Cloud Runner</div>
-        <div class="brand-sub" id="serverStatsText">Treo game JAR 24/7 trên Web</div>
+        <div class="brand-sub" id="serverStatsText">Treo game JAR 24/24 trên Web</div>
       </div>
     </div>
 
     <div class="topbar-center">
       <span class="pill" id="afkCounterPill">0 / 0 acc đang treo</span>
-      <span class="pill pill-muted hide-sm" id="lanUrlPill" title="URL truy cập trong mạng LAN">http://localhost:3080</span>
+      <span class="pill pill-user hidden" id="userPill">👤 --</span>
+      <button type="button" id="btnToggleHideAdminName" class="icon-btn hidden" title="Ẩn / Hiện tên đăng nhập Admin">👁️</button>
+      <span class="pill pill-muted hide-sm hidden" id="lanUrlPill" title="URL truy cập trong mạng LAN">http://localhost:3080</span>
     </div>
 
     <div class="topbar-actions">
@@ -44,8 +75,11 @@
         <button id="btnViewGrid" class="btn btn-sm" data-view="grid">Lưới nhiều acc</button>
       </div>
       <button id="btnOpenProxyModal" class="btn btn-sm btn-secondary">🌐 Kho Proxy (<span id="proxyCountLabel">0</span>)</button>
+      <button id="btnOpenContactModal" class="btn btn-sm btn-secondary hidden">📞 Liên hệ</button>
       <button id="btnOpenJarModal" class="btn btn-sm btn-secondary">+ Upload .JAR</button>
       <button id="btnOpenSessionModal" class="btn btn-sm btn-primary">+ Tạo phiên treo</button>
+      <button id="btnOpenAdminModal" class="btn btn-sm btn-secondary hidden">👥 Quản lý khách</button>
+      <button id="btnChangePassword" class="btn btn-sm btn-ghost hidden">🔑 Đổi MK</button>
       <button id="btnLogout" class="btn btn-sm btn-ghost hidden">Thoát</button>
     </div>
   </header>
@@ -83,6 +117,7 @@
 
     <!-- Main Stage -->
     <main class="main-stage">
+      <div id="serverRamBanner" class="ram-full-banner hidden"></div>
       <!-- Focus View -->
       <section id="focusView" class="focus-view">
         <div id="noSessionPlaceholder" class="empty-state">
@@ -134,6 +169,8 @@
                 <option value="60/10">FPS 60 / Ngầm 10</option>
               </select>
 
+              <span id="lockedPerfBadge" class="pill pill-muted hidden" title="Chế độ tối ưu mặc định do hệ thống khóa cố định">⚡ Tối ưu: 240×320 · 24/4 FPS · 128MB</span>
+
               <select id="selectZoom" class="select-sm" title="Thu phóng màn hình">
                 <option value="auto">Zoom Auto</option>
                 <option value="1">1x</option>
@@ -142,7 +179,7 @@
               </select>
 
               <select id="selectSessionProxy" class="select-sm" title="IP / Proxy mạng cho phiên này">
-                <option value="">🌐 IP gốc (Direct)</option>
+                <option value="">-- Chọn Proxy của bạn (Bắt buộc) --</option>
               </select>
 
               <label class="toggle-chip" title="Tự khởi động lại nếu game bị crash">
@@ -160,7 +197,7 @@
           </div>
 
           <div class="afk-notice-bar" id="afkNoticeBar">
-            <span class="afk-notice-text" id="afkNoticeText">✓ Đóng tab trình duyệt game vẫn treo ngầm 24/7 (tự hạ xuống 4 FPS khi không xem)</span>
+            <span class="afk-notice-text" id="afkNoticeText">✓ Đóng tab trình duyệt game vẫn treo ngầm 24/24 (tự hạ xuống 4 FPS khi không xem)</span>
             <span class="telemetry-pill" id="telemetryPill">RAM: -- · Real FPS: --</span>
           </div>
 
@@ -274,23 +311,24 @@
           <span>Chọn file game (.JAR)</span>
           <select id="sessJarId" required></select>
         </label>
-        <label class="field">
-          <span>Proxy mạng (IP riêng — chia mỗi 2 acc / IP)</span>
-          <select id="sessProxyId">
-            <option value="">🌐 IP gốc máy chủ (Direct)</option>
+        <div class="field">
+          <div class="field-label-row">
+            <label for="sessProxyId">Proxy mạng (IP riêng — chia mỗi 2 acc / IP)</label>
+            <button type="button" id="btnOpenProxyGuideFromSession" class="link-btn">+ Thêm / Hướng dẫn lấy Proxy</button>
+          </div>
+          <select id="sessProxyId" required>
+            <option value="">-- Chọn Proxy của bạn (Bắt buộc) --</option>
           </select>
-        </label>
-        <label class="field">
-          <span>Chế độ tối ưu RAM / FPS</span>
-          <select id="sessOptPreset">
-            <option value="eco" selected>Siêu nhẹ — Treo nhiều acc (Win365 4GB): 240×320 · 128MB · 24/4 FPS</option>
-            <option value="balanced">Mượt chuẩn — Vừa chơi vừa treo: 240×320 · 160MB · 30/5 FPS</option>
-            <option value="wide">Màn hình rộng mượt: 240×400 · 192MB · 30/5 FPS</option>
-            <option value="touch">Cảm ứng to (360×640): 360×640 · 256MB · 25/4 FPS</option>
-          </select>
-        </label>
-        <div class="grid-2">
-          <label class="field">
+          <div class="proxy-required-hint">IP gốc máy chủ đã khóa — mỗi acc chạy qua Proxy riêng bạn đã thêm.</div>
+        </div>
+        <div id="lockedPerfModalNotice" class="locked-perf-box hidden">
+          ⚡ <strong>Cấu hình tối ưu mặc định (đã khóa):</strong> <code>240×320</code> · <code>24 FPS</code> khi xem / <code>4 FPS</code> treo ngầm · <code>128 MB RAM</code> (liên hệ Admin nếu cần mở tùy chỉnh).
+        </div>
+        <div id="customPerfModalFields">
+          <div class="locked-perf-box" style="margin-bottom:8px">
+            👑 <strong>Quyền tùy chỉnh cấu hình</strong> (chỉ Admin hoặc khách được mở quyền mới thấy — khách mặc định bị khóa cố định <code>240×320 · 24/4 FPS · 128MB</code>).
+          </div>
+          <div class="field">
             <span>Độ phân giải</span>
             <select id="sessResPreset">
               <option value="240x320" selected>240 × 320 (Chuẩn J2ME)</option>
@@ -299,27 +337,36 @@
               <option value="360x640">360 × 640 (Cảm ứng)</option>
               <option value="custom">Tùy chỉnh...</option>
             </select>
-          </label>
+          </div>
+          <div id="customResRow" class="grid-2 hidden">
+            <label class="field">
+              <span>Rộng (px)</span>
+              <input type="number" id="sessWidth" value="240" min="96" max="1080" />
+            </label>
+            <label class="field">
+              <span>Cao (px)</span>
+              <input type="number" id="sessHeight" value="320" min="96" max="1920" />
+            </label>
+          </div>
           <label class="field">
-            <span>RAM tối đa (MB)</span>
-            <input type="number" id="sessMaxMem" value="128" min="64" max="1024" />
+            <span>Chế độ tối ưu RAM / FPS</span>
+            <select id="sessOptPreset">
+              <option value="eco" selected>Siêu nhẹ — Treo nhiều acc (Win365 4GB): 240×320 · 128MB · 24/4 FPS</option>
+              <option value="balanced">Mượt chuẩn — Vừa chơi vừa treo: 240×320 · 160MB · 30/5 FPS</option>
+              <option value="wide">Màn hình rộng mượt: 240×400 · 192MB · 30/5 FPS</option>
+              <option value="touch">Cảm ứng to (360×640): 360×640 · 256MB · 25/4 FPS</option>
+            </select>
           </label>
-        </div>
-        <div id="customResRow" class="grid-2 hidden">
-          <label class="field">
-            <span>Rộng (px)</span>
-            <input type="number" id="sessWidth" value="240" min="96" max="1080" />
-          </label>
-          <label class="field">
-            <span>Cao (px)</span>
-            <input type="number" id="sessHeight" value="320" min="96" max="1920" />
-          </label>
-        </div>
-        <div class="grid-2">
-          <label class="field">
-            <span>FPS khi đang xem</span>
-            <input type="number" id="sessActiveFps" value="24" min="1" max="60" />
-          </label>
+          <div class="grid-2">
+            <label class="field">
+              <span>RAM tối đa (MB)</span>
+              <input type="number" id="sessMaxMem" value="128" min="64" max="1024" />
+            </label>
+            <label class="field">
+              <span>FPS khi đang xem</span>
+              <input type="number" id="sessActiveFps" value="24" min="1" max="60" />
+            </label>
+          </div>
           <label class="field">
             <span>FPS khi treo ngầm (AFK)</span>
             <input type="number" id="sessIdleFps" value="4" min="1" max="60" />
@@ -344,14 +391,34 @@
 
   <!-- Upload / Import JAR Modal -->
   <div id="jarModal" class="overlay hidden">
-    <div class="modal-card">
+    <div class="modal-card modal-wide">
       <div class="modal-header">
-        <h3>Thêm file game .JAR</h3>
+        <h3>Kho file game .JAR</h3>
         <button class="icon-btn" data-close="jarModal">✕</button>
       </div>
 
+      <div id="sharedJarsModalSection" class="jar-modal-section">
+        <h4>⭐ Phiên bản có sẵn (Admin cung cấp)</h4>
+        <div id="modalSharedJarList" class="item-list" style="max-height:170px;overflow-y:auto"></div>
+      </div>
+
+      <div id="privateJarsModalSection" class="jar-modal-section">
+        <h4>📁 File .JAR riêng đã tải lên</h4>
+        <div id="modalPrivateJarList" class="item-list" style="max-height:170px;overflow-y:auto"></div>
+      </div>
+
+      <div class="divider"><span>HOẶC TẢI BẢN RIÊNG CỦA BẠN</span></div>
+
       <div class="jar-modal-section">
-        <h4>Cách 1: Tải file từ máy / điện thoại lên Web</h4>
+        <h4>📁 Tải file .JAR từ máy / điện thoại lên Web</h4>
+        <label id="adminShareJarWrap" class="checkbox-field hidden" style="margin-bottom:8px">
+          <input type="checkbox" id="chkUploadJarShared" checked />
+          <span>Chia sẻ phiên bản này cho toàn bộ khách hàng</span>
+        </label>
+        <label class="field" style="margin-bottom:8px">
+          <span>Tên hiển thị khi tải lên (tùy chọn — để trống sẽ lấy tên gốc trong .JAR)</span>
+          <input type="text" id="jarCustomName" maxlength="80" placeholder="VD: Avatar 259 Fix Lag, Avatar Auto..." />
+        </label>
         <div id="modalDropZone" class="drop-zone large">
           <p>Kéo thả file <code>.jar</code> vào đây hoặc bấm chọn file</p>
           <input type="file" id="jarFileInput" accept=".jar" class="hidden" />
@@ -359,19 +426,21 @@
         </div>
       </div>
 
-      <div class="divider"><span>HOẶC</span></div>
+      <div id="adminLocalJarSection" class="hidden">
+        <div class="divider"><span>HOẶC (ADMIN)</span></div>
 
-      <form id="importLocalJarForm" class="jar-modal-section">
-        <h4>Cách 2: Import từ đường dẫn trên máy chủ</h4>
-        <label class="field">
-          <span>Đường dẫn file .jar trên server</span>
-          <input type="text" id="localJarPath" placeholder="VD: /opt/jars/game.jar" />
-        </label>
-        <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" data-close="jarModal">Đóng</button>
-          <button type="submit" class="btn btn-primary">Import JAR</button>
-        </div>
-      </form>
+        <form id="importLocalJarForm" class="jar-modal-section">
+          <h4>Cách 2: Import từ đường dẫn trên máy chủ</h4>
+          <label class="field">
+            <span>Đường dẫn file .jar trên server</span>
+            <input type="text" id="localJarPath" placeholder="VD: /opt/jars/game.jar" />
+          </label>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" data-close="jarModal">Đóng</button>
+            <button type="submit" class="btn btn-primary">Import JAR</button>
+          </div>
+        </form>
+      </div>
       <div id="jarModalError" class="error-text hidden"></div>
     </div>
   </div>
@@ -400,17 +469,219 @@
           <div class="proxy-form-btns">
             <button type="submit" class="btn btn-primary btn-sm">+ Thêm Proxy</button>
             <button type="button" id="btnCheckAllProxies" class="btn btn-secondary btn-sm">🔍 Kiểm tra tất cả</button>
+            <button type="button" id="btnToggleProxyGuide" class="btn btn-ghost btn-sm">❓ Hướng dẫn lấy Proxy</button>
           </div>
         </div>
         <textarea id="proxyBulkInput" rows="3" placeholder="Ví dụ:&#10;socks5://user:pass@103.1.2.3:1080 #VNPT-1&#10;http://user:pass@45.11.22.33:8080 #Proxy4G&#10;113.160.10.20:1080"></textarea>
         <div id="proxyModalError" class="error-text hidden"></div>
       </form>
 
+      <div id="proxyGuideBox" class="proxy-guide-box hidden">
+        <div class="guide-tabs">
+          <button type="button" class="guide-tab active" data-guide-tab="webshare">🆓 Lấy 10 Proxy Free Webshare.io (Chi tiết)</button>
+          <button type="button" class="guide-tab" data-guide-tab="other">📋 Quy tắc &amp; Proxy khác</button>
+        </div>
+
+        <div class="guide-pane" data-guide-pane="webshare">
+          <p class="muted small" style="margin:0">
+            <strong>Webshare.io</strong> tặng miễn phí <strong>10 proxy IP tĩnh</strong> ngay khi đăng ký (không cần thẻ ngân hàng). Bạn chỉ mất ~1 phút để lấy 10 proxy về treo được tối đa <strong>20 acc Avatar</strong>:
+          </p>
+          <ol class="guide-steps">
+            <li><strong>Tạo tài khoản Webshare:</strong> Mở trang <a href="https://www.webshare.io/" target="_blank" rel="noopener noreferrer">https://www.webshare.io/</a> → bấm <strong>Sign Up</strong> (chọn <strong>Continue with Google</strong> để đăng nhập nhanh bằng Gmail, hoặc nhập Email + Mật khẩu và xác minh hộp thư nếu được hỏi).</li>
+            <li><strong>Mở danh sách 10 Proxy Free:</strong> Sau khi vào bảng điều khiển <code>dashboard.webshare.io</code>, nhìn cột menu bên trái dưới mục <strong>PRODUCTS</strong> → bấm vào <strong>Free</strong> (hoặc <strong>Proxy → List</strong>). Bạn sẽ thấy 10 dòng proxy hiện trạng thái <strong>Working</strong>.</li>
+            <li><strong>Kiểm tra kiểu kết nối góc trên bên phải bảng:</strong> Mục <em>Authentication Method</em> để <strong>Username/Password</strong>; mục <em>Connection Method</em> để <strong>Direct Connection</strong> (mỗi dòng 1 IP riêng) hoặc <strong>Backbone</strong> (<code>p.webshare.io:80</code>, tài khoản đuôi <code>-1</code> đến <code>-10</code>) — hệ thống đều hỗ trợ.</li>
+            <li><strong>Tải &amp; Copy danh sách:</strong> Bấm nút <strong>↓ Download</strong> ngay phía trên bảng proxy để tải file <code>.txt</code> chứa sẵn 10 dòng định dạng <code>ip:port:username:password</code> → mở file vừa tải, bấm <strong>Ctrl+A</strong> rồi <strong>Ctrl+C</strong> để copy toàn bộ 10 dòng. <em>(Nếu proxy cũ không dùng được, bấm nút <strong>Replace Proxy</strong> để đổi IP mới).</em></li>
+            <li><strong>Gắn vào web:</strong> Quay lại cửa sổ <strong>🌐 Kho Proxy</strong> này → giữ <em>Loại mặc định</em> là <strong>SOCKS5 (Khuyên dùng)</strong> → bấm chuột phải chọn <strong>Dán (Ctrl+V)</strong> 10 dòng vào ô nhập ở trên → bấm <strong>+ Thêm Proxy</strong>.</li>
+            <li><strong>Kiểm tra &amp; chạy game:</strong> Bấm <strong>🔍 Kiểm tra tất cả</strong> → chờ vài giây thấy hiện <strong>✅ Cổng 19128 OK</strong> là kết nối game thành công! Khi bấm <strong>+ Tạo phiên treo</strong>, chọn 1 proxy đã test OK và chia tối đa <strong>2 acc / 1 proxy</strong> (10 proxy = 20 acc, tắt trình duyệt vẫn treo 24/24).</li>
+          </ol>
+          <div class="guide-subtitle">Mẫu dòng tải về từ Webshare.io (để thử nhanh định dạng):</div>
+          <div class="code-copy-row">
+            <code>45.38.107.97:6014:user_webshare:pass_webshare #Webshare-1</code>
+            <button type="button" class="btn btn-xs btn-secondary" data-copy="45.38.107.97:6014:user_webshare:pass_webshare #Webshare-1">Copy</button>
+            <button type="button" class="btn btn-xs btn-primary" data-fill-proxy="45.38.107.97:6014:user_webshare:pass_webshare #Webshare-1">Dán mẫu</button>
+          </div>
+          <div class="code-copy-row">
+            <code>p.webshare.io:80:user_webshare-1:pass_webshare #Webshare-Backbone</code>
+            <button type="button" class="btn btn-xs btn-secondary" data-copy="p.webshare.io:80:user_webshare-1:pass_webshare #Webshare-Backbone">Copy</button>
+            <button type="button" class="btn btn-xs btn-primary" data-fill-proxy="p.webshare.io:80:user_webshare-1:pass_webshare #Webshare-Backbone">Dán mẫu</button>
+          </div>
+          <div class="guide-warn">
+            💡 <strong>Mẹo:</strong> Gói Free Webshare có 10 IP + 1 GB băng thông/tháng, rất dư để treo game J2ME nhẹ. Nếu game cần IP Việt Nam hoặc treo lâu dài dung lượng lớn hơn, hãy chọn tab <strong>Quy tắc &amp; Proxy khác</strong> để gắn proxy VN riêng của bạn.
+          </div>
+        </div>
+
+        <div class="guide-pane hidden" data-guide-pane="other">
+          <p class="muted small" style="margin:0">
+            <strong>IP gốc máy chủ đã bị khóa</strong> để bảo vệ hệ thống. Mỗi tài khoản khách có <strong>Kho Proxy riêng biệt</strong>, hoàn toàn không dùng chung IP với người khác.
+          </p>
+          <ol class="guide-steps">
+            <li><strong>Loại proxy hỗ trợ:</strong> Dùng <strong>Proxy tĩnh IPv4</strong> (Việt Nam hoặc quốc tế đều được — game không chặn IP nước ngoài). Chọn giao thức <strong>SOCKS5</strong> (khuyên dùng) hoặc <strong>HTTP hỗ trợ <code>CONNECT</code></strong>. Tránh proxy IPv6-only và proxy xoay nhanh liên tục.</li>
+            <li><strong>Quy tắc chia acc:</strong> Chia chuẩn <strong>2 acc / 1 proxy</strong> (4 acc = 2 IP, 10 acc = 5 IP) để không vượt giới hạn IP của game.</li>
+            <li><strong>Cách thêm &amp; kiểm tra:</strong> Dán dạng <code>ip:port:user:pass</code> hoặc <code>socks5://user:pass@ip:port</code> vào ô trên → bấm <strong>+ Thêm Proxy</strong> → bấm <strong>🔍 Kiểm tra tất cả</strong>. Thấy <strong>✅ Cổng 19128 OK</strong> là treo 24/24 mượt mà.</li>
+          </ol>
+          <div class="code-copy-row">
+            <code>103.1.2.3:1080:user:pass #Proxy-1</code>
+            <button type="button" class="btn btn-xs btn-secondary" data-copy="103.1.2.3:1080:user:pass #Proxy-1">Copy</button>
+            <button type="button" class="btn btn-xs btn-primary" data-fill-proxy="103.1.2.3:1080:user:pass #Proxy-1">Dán mẫu</button>
+          </div>
+          <div class="code-copy-row">
+            <code>socks5://user:pass@45.38.107.97:6014 #Proxy-QuocTe</code>
+            <button type="button" class="btn btn-xs btn-secondary" data-copy="socks5://user:pass@45.38.107.97:6014 #Proxy-QuocTe">Copy</button>
+            <button type="button" class="btn btn-xs btn-primary" data-fill-proxy="socks5://user:pass@45.38.107.97:6014 #Proxy-QuocTe">Dán mẫu</button>
+          </div>
+        </div>
+      </div>
+
       <div id="proxyList" class="proxy-list"></div>
     </div>
   </div>
 
+  <!-- Change Password Modal -->
+  <div id="passwordModal" class="overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>🔑 Đổi mật khẩu</h3>
+        <button class="icon-btn" data-close="passwordModal">✕</button>
+      </div>
+      <form id="changePasswordForm">
+        <label class="field">
+          <span>Mật khẩu hiện tại</span>
+          <input type="password" id="oldPass" placeholder="Nhập mật khẩu hiện tại..." required autocomplete="current-password" />
+        </label>
+        <label class="field">
+          <span>Mật khẩu mới (≥ 6 ký tự, gồm cả chữ và số)</span>
+          <input type="password" id="newPass" placeholder="VD: matkhau123" required autocomplete="new-password" />
+        </label>
+        <label class="field">
+          <span>Nhập lại mật khẩu mới</span>
+          <input type="password" id="confirmNewPass" placeholder="Nhập lại mật khẩu mới..." required autocomplete="new-password" />
+        </label>
+        <div id="passwordModalError" class="error-text hidden"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close="passwordModal">Hủy</button>
+          <button type="submit" class="btn btn-primary">Lưu mật khẩu mới</button>
+        </div>
+      </form>
+
+      <div id="adminRenameSection" class="hidden" style="margin-top:12px">
+        <div class="divider"><span>ĐỔI USERNAME ĐĂNG NHẬP (ADMIN)</span></div>
+        <form id="adminRenameForm" style="margin-top:8px">
+          <p class="muted small" style="margin:0 0 8px">Đổi tên đăng nhập khỏi chữ <code>admin</code> mặc định giúp chống dò quét tài khoản quản trị.</p>
+          <label class="field">
+            <span>Tên đăng nhập Admin mới</span>
+            <input type="text" id="renameNewUsername" placeholder="VD: boss_quanly" required autocomplete="username" />
+          </label>
+          <label class="field">
+            <span>Xác nhận mật khẩu hiện tại</span>
+            <input type="password" id="renameCurPass" placeholder="Nhập mật khẩu hiện tại..." required autocomplete="current-password" />
+          </label>
+          <div id="renameError" class="error-text hidden"></div>
+          <div class="modal-actions">
+            <button type="submit" class="btn btn-secondary">Đổi username Admin</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin User Management Modal -->
+  <div id="adminModal" class="overlay hidden">
+    <div class="modal-card modal-xl">
+      <div class="modal-header">
+        <h3>👥 Quản lý tài khoản khách hàng &amp; RAM hệ thống (Admin)</h3>
+        <button class="icon-btn" data-close="adminModal">✕</button>
+      </div>
+
+      <div id="adminStatsBar" class="admin-stats-bar">Đang tải thống kê...</div>
+
+      <div id="adminSecurityBar" class="admin-security-bar">
+        <span id="adminSecurityText" class="muted small">🛡 Bảo mật: Chưa có IP nào đang bị khóa.</span>
+        <button type="button" id="btnAdminUnblockAll" class="btn btn-xs btn-secondary hidden">🔓 Mở khóa tất cả IP</button>
+      </div>
+
+      <div class="admin-settings-box">
+        <label class="checkbox-field" style="margin:0">
+          <input type="checkbox" id="chkAdminAllowRegister" />
+          <span>Cho phép khách tự đăng ký</span>
+        </label>
+        <label class="checkbox-field" style="margin:0" title="Ẩn tên đăng nhập Admin trên thanh trên cùng và bảng quản trị (vẫn hiện IP bình thường)">
+          <input type="checkbox" id="chkHideAdminName" />
+          <span>🙈 Ẩn tên Admin</span>
+        </label>
+        <label class="admin-inline-field">
+          <span>Max acc/khách:</span>
+          <input type="number" id="inpAdminDefaultMaxSessions" min="1" max="100" value="4" style="width:60px;padding:4px 6px" />
+        </label>
+        <label class="admin-inline-field" title="Số tài khoản khách tối đa được tự đăng ký từ 1 địa chỉ IP (0 = không giới hạn)">
+          <span>Max TK / 1 IP:</span>
+          <input type="number" id="inpAdminMaxAccountsPerIp" min="0" max="50" value="2" style="width:56px;padding:4px 6px" />
+        </label>
+        <label class="admin-inline-field" title="Tổng RAM tất cả acc đang chạy của mọi người dùng đạt mức này sẽ khóa không cho tạo/chạy thêm (0 = không giới hạn)">
+          <span>Giới hạn tổng RAM treo (MB):</span>
+          <input type="number" id="inpAdminMaxSessionRamMb" min="0" max="65536" value="2048" style="width:80px;padding:4px 6px" />
+        </label>
+        <button type="button" id="btnAdminSaveSettings" class="btn btn-xs btn-primary">Lưu cài đặt</button>
+      </div>
+
+      <div class="admin-contact-box">
+        <div style="font-size:12.5px;font-weight:600;color:#93c5fd">📞 Cài đặt Link Liên hệ cho khách (FB / Zalo / Telegram)</div>
+        <div class="admin-contact-grid">
+          <input type="text" id="inpContactFb" placeholder="Link Facebook (vd: https://fb.com/tenban)" />
+          <input type="text" id="inpContactZalo" placeholder="Link Zalo (vd: https://zalo.me/09xxxxxxxx)" />
+          <input type="text" id="inpContactTele" placeholder="Link Telegram (tùy chọn, vd: https://t.me/...)" />
+          <input type="text" id="inpContactNote" placeholder="Ghi chú hỗ trợ (vd: Thuê proxy / cấp acc liên hệ 24/7)" />
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div id="adminContactError" class="error-text hidden" style="flex:1"></div>
+          <button type="button" id="btnAdminSaveContact" class="btn btn-xs btn-secondary">Lưu thông tin liên hệ</button>
+        </div>
+      </div>
+
+      <form id="adminCreateUserForm" class="admin-create-form">
+        <div class="admin-create-grid">
+          <input type="text" id="newClientUsername" placeholder="Username khách (vd: khach01)" required />
+          <input type="password" id="newClientPassword" placeholder="Mật khẩu (chữ+số, ≥6 ký tự)" required />
+          <input type="number" id="newClientMaxSessions" value="4" min="1" max="200" title="Số phiên tối đa" />
+          <button type="submit" class="btn btn-primary btn-sm">+ Tạo khách</button>
+        </div>
+        <div id="adminModalError" class="error-text hidden"></div>
+      </form>
+
+      <div id="adminUserList" class="proxy-list"></div>
+
+      <div id="adminIpSection" class="admin-ip-box">
+        <div class="admin-ip-header">
+          <div>
+            <div style="font-size:12.5px;font-weight:600;color:#93c5fd">🌐 Quản lý IP đăng ký của khách (Mở thêm lượt ĐK / Chặn IP)</div>
+            <div class="muted small">Mỗi IP mặc định chỉ tự đăng ký được số TK quy định ở trên. Khi khách xin thêm tài khoản, tăng hạn mức cho IP đó ở đây (lưu vĩnh viễn).</div>
+          </div>
+        </div>
+        <form id="adminAddIpPolicyForm" class="admin-ip-form">
+          <input type="text" id="inpAdminIpAddr" placeholder="Nhập IP khách (vd: 113.160.10.20)" required />
+          <input type="number" id="inpAdminIpMax" min="0" max="50" value="3" title="Số TK tối đa cho IP này (0 = không giới hạn)" />
+          <button type="submit" class="btn btn-xs btn-primary">+ Cấp hạn mức IP</button>
+        </form>
+        <div id="adminIpError" class="error-text hidden"></div>
+        <div id="adminIpList" class="proxy-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Contact Modal -->
+  <div id="contactModal" class="overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>📞 Liên hệ hỗ trợ (Admin)</h3>
+        <button class="icon-btn" data-close="contactModal">✕</button>
+      </div>
+      <div id="contactModalBody" class="auth-contact-box" style="margin:0;border:none;padding:0;background:transparent"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-close="contactModal">Đóng</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toastContainer" class="toast-container"></div>
-  <script src="app.js"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>
