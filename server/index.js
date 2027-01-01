@@ -10,6 +10,7 @@ const UserManager = require('./userManager');
 const JarManager = require('./jarManager');
 const ProxyManager = require('./proxyManager');
 const SessionManager = require('./sessionManager');
+const VisitTracker = require('./visitTracker');
 const {
   isLoopbackAddress,
   getClientIp,
@@ -41,6 +42,7 @@ fs.mkdirSync(UPLOAD_TMP_DIR, { recursive: true });
 const userManager = new UserManager(DATA_DIR);
 const jarManager = new JarManager(DATA_DIR);
 const proxyManager = new ProxyManager(DATA_DIR);
+const visitTracker = new VisitTracker(DATA_DIR);
 const security = new RateLimiter();
 const sessionManager = new SessionManager({
   dataDir: DATA_DIR,
@@ -148,6 +150,13 @@ const upload = multer({
   limits: { fileSize: 50 * 1024 * 1024 },
 });
 
+app.use((req, res, next) => {
+  if (req.method === 'GET' && (req.path === '/' || req.path === '/index.html')) {
+    visitTracker.recordPageView(getClientIp(req), req.headers['user-agent'] || '');
+  }
+  next();
+});
+
 app.use(express.static(PUBLIC_DIR));
 app.use('/api', csrfOriginGuard);
 app.use('/api', (req, res, next) => {
@@ -170,11 +179,14 @@ app.get('/api/contact', (req, res) => {
 app.get('/api/auth/status', (req, res) => {
   const user = getAuthUser(req);
   const settings = userManager.getSettings();
+  const ip = getClientIp(req);
+  visitTracker.touchOnline(ip);
   res.json({
     authRequired: true,
     authenticated: Boolean(user),
     user,
-    clientIp: getClientIp(req),
+    clientIp: ip,
+    visitSummary: visitTracker.getPublicSummary(),
     allowPublicRegister: settings.allowPublicRegister,
     requireProxy: !ALLOW_DIRECT_IP,
     contact: settings.contact,
@@ -330,6 +342,7 @@ app.use('/api', (req, res, next) => {
 });
 
 app.get('/api/health', (req, res) => {
+  visitTracker.touchOnline(getClientIp(req));
   const userSessions = sessionManager.listSessions(req.user.id);
   const userProxies = proxyManager.listProxies(userSessions, req.user.id);
   const runningCount = userSessions.filter((s) => s.status === 'running' || s.status === 'starting').length;
@@ -437,7 +450,13 @@ app.get('/api/admin/overview', requireAdmin, (req, res) => {
     security: {
       blockedIps: security.listBlocked(),
     },
+    visits: visitTracker.getAdminStats(),
   });
+});
+
+app.post('/api/admin/visits/reset', requireAdmin, (req, res) => {
+  const visits = visitTracker.reset();
+  return res.json({ ok: true, visits });
 });
 
 app.post('/api/admin/security/unblock', requireAdmin, (req, res) => {
@@ -1033,6 +1052,9 @@ async function handleShutdown(sig) {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`[J2ME Cloud Runner] Received ${sig}, shutting down sessions...`);
+  try {
+    visitTracker.flush();
+  } catch (_) {}
   try {
     await sessionManager.shutdownAll();
   } catch (_) {}

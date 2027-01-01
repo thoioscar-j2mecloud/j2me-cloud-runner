@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>J2ME Cloud Runner — Treo Game Web 24/24</title>
-  <link rel="stylesheet" href="styles.css?v=3" />
+  <link rel="stylesheet" href="styles.css?v=4" />
 </head>
 <body>
   <!-- Auth Overlay -->
@@ -48,6 +48,7 @@
       </form>
 
       <div id="authClientIpHint" class="muted small hidden" style="text-align:center"></div>
+      <div id="authVisitStats" class="muted small hidden" style="text-align:center"></div>
       <div id="authContactBox" class="auth-contact-box hidden"></div>
     </div>
   </div>
@@ -594,6 +595,20 @@
 
       <div id="adminStatsBar" class="admin-stats-bar">Đang tải thống kê...</div>
 
+      <div id="adminVisitBox" class="admin-visit-box">
+        <div class="admin-visit-header">
+          <span style="font-size:12.5px;font-weight:600;color:#93c5fd">📊 Thống kê lượt truy cập Web</span>
+          <button type="button" id="btnAdminResetVisits" class="btn btn-xs btn-ghost danger-text" title="Đặt lại bộ đếm lượt truy cập về 0">🗑 Reset</button>
+        </div>
+        <div class="admin-visit-grid">
+          <div class="visit-stat-card"><span class="muted small">🟢 Đang online (5p)</span><strong id="visitOnlineNow">0</strong></div>
+          <div class="visit-stat-card"><span class="muted small">📅 Hôm nay</span><strong id="visitTodayViews">0</strong></div>
+          <div class="visit-stat-card"><span class="muted small">📈 Tổng lượt vào</span><strong id="visitTotalViews">0</strong></div>
+          <div class="visit-stat-card"><span class="muted small">🌐 Tổng IP riêng</span><strong id="visitTotalUnique">0</strong></div>
+        </div>
+        <div id="adminVisitDailyList" class="admin-visit-daily"></div>
+      </div>
+
       <div id="adminSecurityBar" class="admin-security-bar">
         <span id="adminSecurityText" class="muted small">🛡 Bảo mật: Chưa có IP nào đang bị khóa.</span>
         <button type="button" id="btnAdminUnblockAll" class="btn btn-xs btn-secondary hidden">🔓 Mở khóa tất cả IP</button>
@@ -682,6 +697,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container"></div>
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

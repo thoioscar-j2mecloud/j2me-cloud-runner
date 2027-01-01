@@ -54,6 +54,7 @@
     jarCustomName: document.getElementById('jarCustomName'),
     inpAdminMaxSessionRamMb: document.getElementById('inpAdminMaxSessionRamMb'),
     authClientIpHint: document.getElementById('authClientIpHint'),
+    authVisitStats: document.getElementById('authVisitStats'),
     authContactBox: document.getElementById('authContactBox'),
     btnOpenContactModal: document.getElementById('btnOpenContactModal'),
     contactModal: document.getElementById('contactModal'),
@@ -97,6 +98,12 @@
     passwordModalError: document.getElementById('passwordModalError'),
     adminModal: document.getElementById('adminModal'),
     adminStatsBar: document.getElementById('adminStatsBar'),
+    btnAdminResetVisits: document.getElementById('btnAdminResetVisits'),
+    visitOnlineNow: document.getElementById('visitOnlineNow'),
+    visitTodayViews: document.getElementById('visitTodayViews'),
+    visitTotalViews: document.getElementById('visitTotalViews'),
+    visitTotalUnique: document.getElementById('visitTotalUnique'),
+    adminVisitDailyList: document.getElementById('adminVisitDailyList'),
     chkAdminAllowRegister: document.getElementById('chkAdminAllowRegister'),
     inpAdminDefaultMaxSessions: document.getElementById('inpAdminDefaultMaxSessions'),
     inpAdminMaxAccountsPerIp: document.getElementById('inpAdminMaxAccountsPerIp'),
@@ -517,6 +524,15 @@
     applyPerfUi();
   }
 
+  function renderAuthVisitStats(summary) {
+    if (!els.authVisitStats || !summary) return;
+    const total = Number(summary.totalViews || 0);
+    const today = Number(summary.todayViews || 0);
+    const online = Number(summary.onlineNow || 0);
+    els.authVisitStats.textContent = `👁 Tổng lượt vào web: ${total} · Hôm nay: ${today} · Đang online: ${online}`;
+    els.authVisitStats.classList.remove('hidden');
+  }
+
   async function init() {
     try {
       const auth = await api('/api/auth/status');
@@ -525,6 +541,7 @@
       state.requireProxy = auth.requireProxy !== false;
       els.authTabRegister.classList.toggle('hidden', !state.allowPublicRegister);
       setClientIp(auth.clientIp);
+      renderAuthVisitStats(auth.visitSummary);
       renderContactUi(auth.contact || {});
 
       if (!auth.authenticated || !auth.user) {
@@ -2202,8 +2219,31 @@
       (data.users || []).filter((u) => u.role === 'admin').map((u) => u.username)
     );
     syncHideAdminNameUi();
+    renderAdminVisits(data.visits || null);
     renderAdminUsers(data.users || []);
     renderAdminIps(data.trackedIps || [], data.settings.maxAccountsPerIp !== undefined ? data.settings.maxAccountsPerIp : 2);
+  }
+
+  function renderAdminVisits(visits) {
+    const v = visits || { totalViews: 0, todayViews: 0, todayUnique: 0, totalUnique: 0, onlineNow: 0, daily: [] };
+    if (els.visitOnlineNow) els.visitOnlineNow.textContent = String(v.onlineNow || 0);
+    if (els.visitTodayViews) els.visitTodayViews.textContent = `${v.todayViews || 0} (${v.todayUnique || 0} IP)`;
+    if (els.visitTotalViews) els.visitTotalViews.textContent = String(v.totalViews || 0);
+    if (els.visitTotalUnique) els.visitTotalUnique.textContent = String(v.totalUnique || 0);
+    if (els.adminVisitDailyList) {
+      els.adminVisitDailyList.innerHTML = '';
+      const list = Array.isArray(v.daily) ? v.daily : [];
+      if (list.length === 0) {
+        els.adminVisitDailyList.innerHTML = '<span class="muted small">Chưa có dữ liệu theo ngày.</span>';
+      } else {
+        for (const d of list) {
+          const chip = document.createElement('span');
+          chip.className = 'visit-day-chip';
+          chip.textContent = `${String(d.date || '').slice(5)}: ${d.views} lượt (${d.unique} IP)`;
+          els.adminVisitDailyList.appendChild(chip);
+        }
+      }
+    }
   }
 
   function renderAdminUsers(users) {
@@ -2738,6 +2778,18 @@
   }
   if (els.chkHideAdminName) {
     els.chkHideAdminName.addEventListener('change', () => setHideAdminName(els.chkHideAdminName.checked, true));
+  }
+  if (els.btnAdminResetVisits) {
+    els.btnAdminResetVisits.addEventListener('click', async () => {
+      if (!confirm('Đặt lại toàn bộ thống kê lượt truy cập về 0?')) return;
+      try {
+        const res = await api('/api/admin/visits/reset', { method: 'POST' });
+        renderAdminVisits(res.visits);
+        toast('Đã đặt lại thống kê lượt truy cập về 0', 'success');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
   }
 
   if (els.adminAddIpPolicyForm) {
