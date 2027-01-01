@@ -1,7 +1,22 @@
 # Changelog
 
 All notable changes to **J2ME Cloud Runner** are documented in this file.
-Published releases below cover `v0.1.0` through `v0.1.4` (5 release(s)).
+Published releases below cover `v0.1.0` through `v0.1.5` (6 release(s)).
+
+## [v0.1.5] - 2027-01-01 — Refine CHAY_WIN365.bat, DUNG_WIN365.bat and related modules
+
+- **Update web client controls (syncHideAdminNameUi, setHideAdminName)**
+  - JS functions: syncHideAdminNameUi, setHideAdminName
+  - Diff stats: +65 / -6 lines across 1 file(s)
+- **Fix the overflowing/clipped topbar on desktop**
+  - JS functions: isLocalAccessHost
+  - CSS rules: .brand, .brand-sub, .topbar-center, .topbar-actions (+18 more)
+  - Diff stats: +151 / -20 lines across 2 file(s)
+- **Refine server/index (normalizeHost)**
+  - JS functions: normalizeHost
+  - Diff stats: +347 / -124 lines across 8 file(s)
+- **Refine CHAY_WIN365.bat, DUNG_WIN365.bat and related modules**
+  - Diff stats: +405 / -106 lines across 10 file(s)
 
 ## [v0.1.4] - 2026-12-31 — Add custom naming during `.jar` upload and renaming anytime
 

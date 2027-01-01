@@ -33,6 +33,8 @@
     contact: { facebook: '', zalo: '', telegram: '', note: '' },
     expandedAdminUsers: new Set(),
     expandedAdminProxyUsers: new Set(),
+    hideAdminName: localStorage.getItem('j2me_hide_admin_name') === '1',
+    adminUsernames: new Set(),
     pollTimer: null,
     pendingFrameBlob: null,
     isDecodingFrame: false,
@@ -82,6 +84,8 @@
     regPasswordConfirm: document.getElementById('regPasswordConfirm'),
     regError: document.getElementById('regError'),
     userPill: document.getElementById('userPill'),
+    btnToggleHideAdminName: document.getElementById('btnToggleHideAdminName'),
+    chkHideAdminName: document.getElementById('chkHideAdminName'),
     btnChangePassword: document.getElementById('btnChangePassword'),
     btnOpenAdminModal: document.getElementById('btnOpenAdminModal'),
     adminLocalJarSection: document.getElementById('adminLocalJarSection'),
@@ -430,11 +434,45 @@
     return /^172\.(1[6-9]|2\d|3[0-1])\./.test(h);
   }
 
+  function syncHideAdminNameUi() {
+    if (els.btnToggleHideAdminName) {
+      els.btnToggleHideAdminName.textContent = state.hideAdminName ? '🙈' : '👁️';
+      els.btnToggleHideAdminName.title = state.hideAdminName
+        ? 'Đang ẩn tên Admin — bấm để hiện lại'
+        : 'Đang hiện tên Admin — bấm để ẩn đi';
+    }
+    if (els.chkHideAdminName) {
+      els.chkHideAdminName.checked = state.hideAdminName;
+    }
+  }
+
+  function setHideAdminName(hidden, notify = true) {
+    state.hideAdminName = Boolean(hidden);
+    localStorage.setItem('j2me_hide_admin_name', state.hideAdminName ? '1' : '0');
+    syncHideAdminNameUi();
+    renderUserPill();
+    if (!els.adminModal.classList.contains('hidden')) {
+      loadAdminOverview().catch(() => {});
+    }
+    if (notify) {
+      toast(
+        state.hideAdminName
+          ? 'Đã ẩn tên Admin (IP vẫn hiển thị bình thường)'
+          : 'Đã hiện lại tên Admin',
+        'success'
+      );
+    }
+  }
+
   function renderUserPill() {
     if (!els.userPill || !state.user) return;
     const isAdmin = state.user.role === 'admin';
-    const ipTxt = state.clientIp ? ` · IP: ${state.clientIp}` : '';
-    els.userPill.textContent = `👤 ${state.user.username}${isAdmin ? ' (Admin)' : ''}${ipTxt}`;
+    if (isAdmin && state.hideAdminName) {
+      els.userPill.textContent = state.clientIp ? `🌐 IP: ${state.clientIp}` : '🛡 ••••••';
+    } else {
+      const ipTxt = state.clientIp ? ` · IP: ${state.clientIp}` : '';
+      els.userPill.textContent = `👤 ${state.user.username}${isAdmin ? ' (Admin)' : ''}${ipTxt}`;
+    }
     els.userPill.title = state.clientIp ? `IP của bạn: ${state.clientIp} (Bấm để sao chép)` : '';
   }
 
@@ -457,6 +495,9 @@
     els.btnLogout.classList.toggle('hidden', !loggedIn);
     els.btnChangePassword.classList.toggle('hidden', !loggedIn);
     els.userPill.classList.toggle('hidden', !loggedIn);
+    if (els.btnToggleHideAdminName) {
+      els.btnToggleHideAdminName.classList.toggle('hidden', !isAdmin);
+    }
     els.btnOpenAdminModal.classList.toggle('hidden', !isAdmin);
     els.adminLocalJarSection.classList.toggle('hidden', !isAdmin);
     if (els.adminRenameSection) {
@@ -467,6 +508,7 @@
     }
     els.lanUrlPill.classList.toggle('hidden', !isAdmin || !isLocalAccessHost());
     if (user) {
+      syncHideAdminNameUi();
       renderUserPill();
       if (user.mustChangePassword) {
         toast('Admin đang dùng mật khẩu mặc định (admin123) — hãy bấm 🔑 Đổi MK ngay!', 'error');
@@ -2055,7 +2097,9 @@
     els.newPass.value = '';
     els.confirmNewPass.value = '';
     if (els.renameError) els.renameError.classList.add('hidden');
-    if (els.renameNewUsername) els.renameNewUsername.value = state.user ? state.user.username : '';
+    if (els.renameNewUsername) {
+      els.renameNewUsername.value = state.hideAdminName ? '' : (state.user ? state.user.username : '');
+    }
     if (els.renameCurPass) els.renameCurPass.value = '';
     els.passwordModal.classList.remove('hidden');
   });
@@ -2154,6 +2198,10 @@
         els.btnAdminUnblockAll.classList.remove('hidden');
       }
     }
+    state.adminUsernames = new Set(
+      (data.users || []).filter((u) => u.role === 'admin').map((u) => u.username)
+    );
+    syncHideAdminNameUi();
     renderAdminUsers(data.users || []);
     renderAdminIps(data.trackedIps || [], data.settings.maxAccountsPerIp !== undefined ? data.settings.maxAccountsPerIp : 2);
   }
@@ -2169,6 +2217,7 @@
       row.className = `admin-user-row ${u.disabled ? 'disabled' : ''}`;
       const isMainAdmin = u.id === 'usr_admin';
       const isSelf = state.user && state.user.id === u.id;
+      const displayName = (state.hideAdminName && u.role === 'admin') ? '••••••' : u.username;
       const roleBadge = u.role === 'admin' ? '<span class="proto-badge">ADMIN</span>' : '<span class="proto-badge proto-http">KHÁCH</span>';
       const statusTxt = u.disabled ? '<span class="badge badge-stopped">Đã chặn</span>' : '';
       const perfBadge = u.role === 'admin' || u.allowCustomPerf
@@ -2188,7 +2237,7 @@
         <div class="proxy-item-main">
           <div class="proxy-item-top">
             ${roleBadge}
-            <strong>${escapeHtml(u.username)}</strong>
+            <strong>${escapeHtml(displayName)}</strong>
             ${statusTxt}
             <span class="usage-badge">${u.runningCount}/${u.sessionCount} tab (max ${u.maxSessions})</span>
             <span class="usage-badge">${u.proxyCount} proxy</span>
@@ -2291,7 +2340,7 @@
         const addRow = document.createElement('div');
         addRow.className = 'admin-proxy-add-row';
         addRow.innerHTML = `
-          <input type="text" data-adm-px-inp="${u.id}" placeholder="Gán proxy cho ${escapeHtml(u.username)} (ip:port:user:pass hoặc socks5://...)" />
+          <input type="text" data-adm-px-inp="${u.id}" placeholder="Gán proxy cho ${escapeHtml(displayName)} (ip:port:user:pass hoặc socks5://...)" />
           <select data-adm-px-type="${u.id}">
             <option value="socks5" selected>SOCKS5</option>
             <option value="http">HTTP</option>
@@ -2560,7 +2609,11 @@
         ? item.registeredUsers.map((n) => escapeHtml(n)).join(', ')
         : 'Chưa có';
       const loginUsersTxt = item.lastLoginUsers && item.lastLoginUsers.length
-        ? item.lastLoginUsers.map((n) => escapeHtml(n)).join(', ')
+        ? item.lastLoginUsers.map((n) => (
+            state.hideAdminName && state.adminUsernames && state.adminUsernames.has(n)
+              ? '••••••'
+              : escapeHtml(n)
+          )).join(', ')
         : '';
 
       row.innerHTML = `
@@ -2680,6 +2733,12 @@
   }
   els.chkAdminAllowRegister.addEventListener('change', saveAdminSettings);
   els.btnAdminSaveSettings.addEventListener('click', saveAdminSettings);
+  if (els.btnToggleHideAdminName) {
+    els.btnToggleHideAdminName.addEventListener('click', () => setHideAdminName(!state.hideAdminName, true));
+  }
+  if (els.chkHideAdminName) {
+    els.chkHideAdminName.addEventListener('change', () => setHideAdminName(els.chkHideAdminName.checked, true));
+  }
 
   if (els.adminAddIpPolicyForm) {
     els.adminAddIpPolicyForm.addEventListener('submit', async (e) => {
