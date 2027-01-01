@@ -1,7 +1,9 @@
 param(
     [int]$Port = 3080,
     [string]$TunnelToken = "",
-    [switch]$SaveToken
+    [switch]$SaveToken,
+    [switch]$ForceQuick,
+    [string]$DomainUrl = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -11,18 +13,45 @@ $DataDir = Join-Path $RootDir "data"
 $ToolsDir = Join-Path $RootDir "tools"
 $PidFile = Join-Path $DataDir "tunnel.pid"
 $TokenFile = Join-Path $DataDir "tunnel-token.txt"
+$DomainFile = Join-Path $DataDir "custom-domain.txt"
 $UrlFile = Join-Path $DataDir "public-url.txt"
 $OutLog = Join-Path $DataDir "tunnel.log"
 $ErrLog = Join-Path $DataDir "tunnel.err.log"
 
 New-Item -ItemType Directory -Force -Path $DataDir, $ToolsDir | Out-Null
 
-$cleanToken = $TunnelToken.Trim()
-if (-not [string]::IsNullOrEmpty($cleanToken) -and $SaveToken) {
-    Set-Content -Path $TokenFile -Value $cleanToken -Encoding ASCII
-} elseif ([string]::IsNullOrEmpty($cleanToken) -and (Test-Path $TokenFile)) {
-    $cleanToken = (Get-Content $TokenFile -Raw -ErrorAction SilentlyContinue)
-    if ($cleanToken) { $cleanToken = $cleanToken.Trim() }
+function Refresh-EnvPath {
+    $mPath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+    $uPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    $combined = @()
+    if ($mPath) { $combined += ($mPath -split ';') }
+    if ($uPath) { $combined += ($uPath -split ';') }
+    if ($env:Path) { $combined += ($env:Path -split ';') }
+    $env:Path = (($combined | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique) -join ';')
+}
+
+function Extract-CloudflareToken([string]$Raw) {
+    if ([string]::IsNullOrWhiteSpace($Raw)) { return "" }
+    $trimmed = $Raw.Trim()
+    if ($trimmed -match '(eyJ[A-Za-z0-9_\-+=.]{20,})') {
+        return $Matches[1]
+    }
+    return $trimmed
+}
+
+Refresh-EnvPath
+
+$cleanToken = ""
+if ($ForceQuick) {
+    Remove-Item -Force $TokenFile, $DomainFile -ErrorAction SilentlyContinue
+} else {
+    $cleanToken = Extract-CloudflareToken $TunnelToken
+    if (-not [string]::IsNullOrEmpty($cleanToken) -and $SaveToken) {
+        Set-Content -Path $TokenFile -Value $cleanToken -Encoding ASCII
+    } elseif ([string]::IsNullOrEmpty($cleanToken) -and (Test-Path $TokenFile)) {
+        $savedRaw = Get-Content $TokenFile -Raw -ErrorAction SilentlyContinue
+        $cleanToken = Extract-CloudflareToken $savedRaw
+    }
 }
 
 $cloudflaredExe = $null
@@ -54,6 +83,23 @@ if (Test-Path $PidFile) {
 Remove-Item -Force $OutLog, $ErrLog, $UrlFile -ErrorAction SilentlyContinue
 
 if (-not [string]::IsNullOrEmpty($cleanToken)) {
+    if (-not [string]::IsNullOrWhiteSpace($DomainUrl)) {
+        $normDomain = $DomainUrl.Trim()
+        if ($normDomain -notmatch '^https?://') {
+            $normDomain = "https://$normDomain"
+        }
+        Set-Content -Path $DomainFile -Value $normDomain -Encoding ASCII
+        Set-Content -Path $UrlFile -Value $normDomain -Encoding ASCII
+    } elseif (Test-Path $DomainFile) {
+        $savedDomain = (Get-Content $DomainFile -Raw -ErrorAction SilentlyContinue)
+        if ($savedDomain) {
+            $savedDomain = $savedDomain.Trim()
+            if ($savedDomain) {
+                Set-Content -Path $UrlFile -Value $savedDomain -Encoding ASCII
+            }
+        }
+    }
+
     $args = @("tunnel", "--no-autoupdate", "run", "--token", $cleanToken)
     $proc = Start-Process -FilePath $cloudflaredExe `
         -ArgumentList $args `
@@ -70,7 +116,12 @@ if (-not [string]::IsNullOrEmpty($cleanToken)) {
         exit 1
     }
     Write-Host "[Tunnel] Cloudflare Named Tunnel running in background (PID: $($proc.Id))." -ForegroundColor Green
-    Write-Host "[Tunnel] Access via the custom domain configured in Cloudflare Zero Trust."
+    if (Test-Path $UrlFile) {
+        $pubDomain = (Get-Content $UrlFile -Raw).Trim()
+        Write-Host "[Tunnel] Custom Domain URL: $pubDomain" -ForegroundColor Green
+    } else {
+        Write-Host "[Tunnel] Access via the custom domain configured in Cloudflare Zero Trust -> Public Hostname -> http://localhost:$Port."
+    }
     exit 0
 }
 

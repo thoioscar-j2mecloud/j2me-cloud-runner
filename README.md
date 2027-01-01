@@ -28,22 +28,36 @@ Chạy các file game Java ME (`.jar` như các ứng dụng và game Java ME c�
 ## Chạy nhanh 1-click trên Windows 365 Cloud PC (3 bước)
 
 1. **Copy & Giải nén** file gói `j2me-web-runner-win365.zip` lên máy Windows 365 (ví dụ `C:\j2me-web-runner`).
-2. **Bấm đúp `CHAY_WIN365.bat`**:
-   - Tự kiểm tra và cài **Node.js LTS** / **Java 21 JDK** (qua `winget`) nếu máy mới chưa có.
-   - Tự chạy `setup.ps1` nếu thiếu thư viện.
+2. **Bấm đúp `CHAY_WIN365.bat`** *(khuyên dùng: chuột phải → **Run as administrator** lần đầu để bật tự khởi động ngay cả trước khi đăng nhập RDP)*:
+   - Tự kiểm tra và cài **Node.js LTS** / **Java 21 JDK** (qua `winget`) nếu máy mới chưa có. *(Java bridge đã biên dịch sẵn cho Java 11+ nên chạy được trên cả Java 11, 17, 21, 24).*
+   - Tự phát hiện RAM máy Win365 và gợi ý / cập nhật an toàn `maxTotalSessionRamMb` trong `data/settings.json`.
    - Bật Web Server chạy ngầm (`HOST=0.0.0.0`, `PORT=3080`) và cài **Scheduled Task tự khởi động khi Windows 365 reboot**.
    - Cho chọn chế độ mở Web ra Internet:
-     - `[1]` **Link công khai miễn phí ngay** (`https://xxx.trycloudflare.com` qua Cloudflare Quick Tunnel — không cần tài khoản).
-     - `[2]` **Link tên miền cố định** bằng **Cloudflare Tunnel Token** (không bị đổi link khi reboot Windows 365).
-     - `[3]` Chỉ chạy nội bộ `http://localhost:3080`.
+     - **`[1]` Tên miền riêng qua Cloudflare Tunnel Token** *(khuyên dùng — HTTPS tự động, không cần mở port Windows Firewall, không đổi link khi reboot)*.
+     - **`[2]` Link công khai miễn phí tạm thời** (`https://xxx.trycloudflare.com` qua Cloudflare Quick Tunnel).
+     - **`[3]` Chỉ chạy nội bộ** `http://localhost:3080` (hoặc tự trỏ Reverse Proxy riêng như Caddy/Nginx).
 3. **Quản lý hằng ngày bằng 2 file bấm đúp**:
-   - `LAY_LINK_WEB.bat` — kiểm tra server đang bật hay tắt và xem lại link web công khai.
+   - `LAY_LINK_WEB.bat` — kiểm tra server đang bật hay tắt và xem lại tên miền / link công khai.
    - `DUNG_WIN365.bat` — tắt hẳn server nền, Cloudflare Tunnel và các JVM game thuộc workspace này.
 
-### Gắn tên miền cố định không đổi khi Win365 Reboot (tùy chọn)
-Nếu muốn có 1 link cố định (vd `https://treo.tenmiencuaban.com`):
-1. Vào **Cloudflare Zero Trust** → **Networks → Tunnels → Create a tunnel → Cloudflared**, tạo tunnel trỏ Public Hostname về `http://localhost:3080` và copy chuỗi **Token** (`eyJ...`).
-2. Chạy `CHAY_WIN365.bat` chọn mục `[2]` và dán Token đó vào (token được lưu vào `data/tunnel-token.txt` và tự chạy lại mỗi lần máy Win365 khởi động).
+---
+
+## Gắn tên miền riêng của bạn vào Windows 365 qua Cloudflare Tunnel (5 bước)
+
+Nếu bạn đã có tên miền riêng (ví dụ `tenmiencuaban.com` đang quản lý DNS trên Cloudflare) và muốn khách truy cập tại `https://treo.tenmiencuaban.com`:
+
+1. Đăng nhập **[Cloudflare Zero Trust](https://one.dash.cloudflare.com/)** → chọn **Networks → Tunnels → Create a tunnel → Cloudflared**.
+2. Đặt tên tunnel (ví dụ `win365-j2me`) → ở trang **Install connector** chọn **Windows**, copy nguyên lệnh hoặc đoạn **Token** (`eyJ...`).
+3. Tại mục **Public Hostname** (tab Route Traffic), cấu hình:
+   - **Subdomain / Domain**: ví dụ `treo` + `tenmiencuaban.com`
+   - **Service Type**: **`HTTP`**
+   - **URL**: **`localhost:3080`** *(chọn `HTTP` vì Web app chạy nội bộ trên cổng `3080`, Cloudflare tự cấp SSL `HTTPS` ở ngoài)*
+4. Quay lại Windows 365, chạy **`CHAY_WIN365.bat`** → chọn **`[1]`** → dán nguyên lệnh hoặc chuỗi `eyJ...` vừa copy → nhập `https://treo.tenmiencuaban.com` để lưu vào `data/public-url.txt`.
+5. Trong **Cloudflare Dashboard** của tên miền đó kiểm tra:
+   - **Network → WebSockets**: phải bật **ON** *(mặc định đã bật — cần thiết để điều khiển màn hình game realtime)*.
+   - **Speed → Optimization → Content Optimization → Rocket Loader**: nên để **OFF** nếu bật để tránh can thiệp JS.
+
+*(Lưu ý: Web cũng tự động hỗ trợ `X-Forwarded-Host`, `X-Forwarded-Proto`, `CF-Visitor` nên nếu bạn dùng Nginx/Caddy/IIS hoặc Cloudflare Tunnel thì Cookie đăng nhập HTTPS `Secure`, CSRF Origin và WebSocket ping giữ kết nối 25 giây đều hoạt động chuẩn).*
 
 ---
 
@@ -57,13 +71,13 @@ Mở **👥 Quản lý khách** bằng tài khoản Admin và đặt ô **Giới
 | **Win365 4 vCPU / 8 GB RAM** | `5000 – 5500 MB` | **35 – 45 acc** |
 | **Win365 4–8 vCPU / 16 GB RAM** | `11000 – 12000 MB` | **80+ acc** |
 
-> **Lưu ý bảo mật ngay lần đầu mở Web:** Đăng nhập mặc định ban đầu (`admin` / `admin123` nếu là bản sạch), sau đó bấm **🔑 Đổi MK** để đổi cả **mật khẩu Admin** lẫn **username `admin`** nhằm chống dò quét tài khoản quản trị.
+> **Lưu ý bảo mật ngay lần đầu mở Web:** Đăng nhập Admin, bấm **🔑 Đổi MK** để đổi cả **mật khẩu Admin** lẫn **username `admin`** nhằm chống dò quét tài khoản quản trị.
 
 ---
 
 ## Các script nâng cao trong `scripts/`
 
-- `scripts/setup.ps1` — Tải FreeJ2ME-Plus v1.53, biên dịch `java-bridge`, cài `npm install`.
+- `scripts/setup.ps1` — Tải FreeJ2ME-Plus v1.53, biên dịch `java-bridge` (`--release 11`), cài `npm install`.
 - `scripts/start-background.ps1 -Port 3080` — Khởi chạy Web server ẩn hoàn toàn trong nền (`data/server.pid`).
 - `scripts/start-tunnel.ps1 -Port 3080` — Tải `cloudflared` (nếu chưa có) vào `tools/` và bật Quick Tunnel hoặc Named Tunnel.
 - `scripts/install-win365-autostart.ps1` / `scripts/uninstall-win365-autostart.ps1` — Đăng ký / gỡ Scheduled Task tự chạy `J2MECloudRunner` & `J2MECloudRunnerTunnel`.

@@ -11,6 +11,7 @@ const JarManager = require('./jarManager');
 const ProxyManager = require('./proxyManager');
 const SessionManager = require('./sessionManager');
 const {
+  isLoopbackAddress,
   getClientIp,
   RateLimiter,
   securityHeadersMiddleware,
@@ -76,7 +77,15 @@ function getAuthUser(req) {
 }
 
 function isSecureRequest(req) {
-  return Boolean(req && (req.secure || String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https'));
+  if (!req) return false;
+  if (req.secure) return true;
+  const remoteAddr = (req.socket && req.socket.remoteAddress) || '';
+  const trustProxy = process.env.TRUST_PROXY === 'true' || isLoopbackAddress(remoteAddr);
+  if (!trustProxy || !req.headers) return false;
+  const protoFirst = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (protoFirst === 'https') return true;
+  const cfVisitor = String(req.headers['cf-visitor'] || '').toLowerCase();
+  return cfVisitor.includes('"https"');
 }
 
 function setAuthCookie(req, res, token) {
@@ -956,10 +965,21 @@ wss.on('connection', (ws, req, sessionId, user, ip) => {
   let msgWinStart = Date.now();
   let msgWinCount = 0;
   let closed = false;
+  const pingTimer = setInterval(() => {
+    if (ws.readyState === 1) {
+      try {
+        ws.ping();
+      } catch (_) {}
+    }
+  }, 25000);
+  if (typeof pingTimer.unref === 'function') {
+    pingTimer.unref();
+  }
 
   const releaseConn = () => {
     if (closed) return;
     closed = true;
+    clearInterval(pingTimer);
     sessionManager.detachViewer(sessionId, ws);
     const cur = wsConnectionsByIp.get(ip) || 0;
     if (cur <= 1) {

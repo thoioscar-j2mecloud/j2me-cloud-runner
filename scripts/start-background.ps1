@@ -13,6 +13,43 @@ $ErrLog = Join-Path $DataDir "server.err.log"
 
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 
+function Refresh-RuntimePath {
+    $parts = @()
+    $mPath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+    $uPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if ($mPath) { $parts += ($mPath -split ';') }
+    if ($uPath) { $parts += ($uPath -split ';') }
+    if ($env:Path) { $parts += ($env:Path -split ';') }
+
+    $candidates = @(
+        (Join-Path $env:ProgramFiles "nodejs"),
+        (Join-Path ${env:ProgramFiles(x86)} "nodejs")
+    )
+    foreach ($pattern in @(
+        (Join-Path $env:ProgramFiles "Eclipse Adoptium\*\bin"),
+        (Join-Path $env:ProgramFiles "Java\*\bin"),
+        (Join-Path $env:ProgramFiles "Microsoft\jdk*\bin"),
+        (Join-Path $env:ProgramFiles "Zulu\*\bin")
+    )) {
+        try {
+            Get-ChildItem -Path $pattern -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                $candidates += $_.FullName
+            }
+        } catch {}
+    }
+
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $final = @()
+    foreach ($p in ($candidates + $parts)) {
+        if ([string]::IsNullOrWhiteSpace($p)) { continue }
+        $clean = $p.Trim().TrimEnd('\')
+        if ($clean -and (Test-Path $clean) -and $seen.Add($clean)) {
+            $final += $clean
+        }
+    }
+    $env:Path = ($final -join ';')
+}
+
 function Get-LocalLanUrls([int]$ListenPort) {
     $urls = @()
     try {
@@ -29,6 +66,8 @@ function Get-LocalLanUrls([int]$ListenPort) {
     } catch {}
     return $urls
 }
+
+Refresh-RuntimePath
 
 if (Test-Path $PidFile) {
     $existingRaw = (Get-Content $PidFile -ErrorAction SilentlyContinue | Select-Object -First 1)

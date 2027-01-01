@@ -216,6 +216,14 @@ function securityHeadersMiddleware(req, res, next) {
   next();
 }
 
+function normalizeHost(raw) {
+  return String(raw || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase()
+    .replace(/:(80|443)$/, '');
+}
+
 function csrfOriginGuard(req, res, next) {
   const method = String(req.method || 'GET').toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
@@ -227,8 +235,19 @@ function csrfOriginGuard(req, res, next) {
   }
   try {
     const parsed = new URL(origin);
-    const reqHost = String(req.headers.host || '').toLowerCase();
-    if (!reqHost || parsed.host.toLowerCase() !== reqHost) {
+    const originHost = normalizeHost(parsed.host);
+    const allowedHosts = new Set();
+    const reqHost = normalizeHost(req.headers.host);
+    if (reqHost) allowedHosts.add(reqHost);
+
+    const remoteAddr = (req.socket && req.socket.remoteAddress) || '';
+    const trustProxy = process.env.TRUST_PROXY === 'true' || isLoopbackAddress(remoteAddr);
+    if (trustProxy && req.headers['x-forwarded-host']) {
+      const fwdHost = normalizeHost(req.headers['x-forwarded-host']);
+      if (fwdHost) allowedHosts.add(fwdHost);
+    }
+
+    if (!originHost || !allowedHosts.has(originHost)) {
       return res.status(403).json({ error: 'Yêu cầu bị từ chối (Origin không hợp lệ)' });
     }
   } catch (_) {
@@ -275,6 +294,7 @@ const POLICIES = {
 };
 
 module.exports = {
+  isLoopbackAddress,
   getClientIp,
   RateLimiter,
   securityHeadersMiddleware,
