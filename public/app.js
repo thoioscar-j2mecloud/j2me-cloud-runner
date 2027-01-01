@@ -423,12 +423,19 @@
     renderContactInto(els.contactModalBody, c);
   }
 
+  function isLocalAccessHost() {
+    const h = String(location.hostname || '').toLowerCase();
+    if (!h || h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
+    if (/^(10\.|192\.168\.|127\.)/.test(h)) return true;
+    return /^172\.(1[6-9]|2\d|3[0-1])\./.test(h);
+  }
+
   function renderUserPill() {
     if (!els.userPill || !state.user) return;
     const isAdmin = state.user.role === 'admin';
-    const ipTxt = state.clientIp ? ` · IP của bạn: ${state.clientIp}` : '';
+    const ipTxt = state.clientIp ? ` · IP: ${state.clientIp}` : '';
     els.userPill.textContent = `👤 ${state.user.username}${isAdmin ? ' (Admin)' : ''}${ipTxt}`;
-    els.userPill.title = state.clientIp ? 'Bấm để sao chép IP của bạn' : '';
+    els.userPill.title = state.clientIp ? `IP của bạn: ${state.clientIp} (Bấm để sao chép)` : '';
   }
 
   function setClientIp(ip) {
@@ -458,7 +465,7 @@
     if (els.adminShareJarWrap) {
       els.adminShareJarWrap.classList.toggle('hidden', !isAdmin);
     }
-    els.lanUrlPill.classList.toggle('hidden', !isAdmin);
+    els.lanUrlPill.classList.toggle('hidden', !isAdmin || !isLocalAccessHost());
     if (user) {
       renderUserPill();
       if (user.mustChangePassword) {
@@ -542,7 +549,7 @@
     if (health.clientIp) {
       setClientIp(health.clientIp);
     }
-    if (health.lanUrls && health.lanUrls.length > 0) {
+    if (health.lanUrls && health.lanUrls.length > 0 && isLocalAccessHost()) {
       els.lanUrlPill.textContent = health.lanUrls[0];
       els.lanUrlPill.classList.remove('hidden');
     } else {
@@ -941,11 +948,15 @@
 
     let scale = 1.5;
     if (state.zoom === 'auto') {
-      const availW = Math.max(240, window.innerWidth - (window.innerWidth > 900 ? 640 : 48));
-      const availH = Math.max(280, window.innerHeight - 320);
-      scale = Math.min(2.2, Math.max(1, Math.min(availW / w, availH / h)));
+      const availW = Math.max(200, window.innerWidth - (window.innerWidth > 900 ? 640 : 44));
+      const availH = Math.max(240, window.innerHeight - 320);
+      scale = Math.min(2.2, Math.max(0.8, Math.min(availW / w, availH / h)));
     } else {
       scale = Number(state.zoom) || 1.5;
+      if (window.innerWidth <= 900) {
+        const maxScale = Math.max(0.5, (window.innerWidth - 36) / w);
+        scale = Math.min(scale, maxScale);
+      }
     }
     els.gameCanvas.style.width = `${Math.round(w * scale)}px`;
     els.gameCanvas.style.height = `${Math.round(h * scale)}px`;

@@ -27,6 +27,13 @@ html, body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
   font-size: 14px;
 }
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  height: 100dvh;
+  overflow-x: hidden;
+}
 
 code {
   background: rgba(255, 255, 255, 0.08);
@@ -54,6 +61,7 @@ code {
   padding: 8px 14px;
   border-radius: 8px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
 }
@@ -109,29 +117,33 @@ input:focus, select:focus { border-color: var(--primary); }
 
 /* Topbar */
 .topbar {
-  height: 56px;
+  min-height: 54px;
+  height: auto;
+  flex-shrink: 0;
   background: var(--bg-elev);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 16px;
-  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  gap: 8px 12px;
 }
 
-.brand { display: flex; align-items: center; gap: 10px; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex-shrink: 1; }
 .brand-logo {
   width: 34px; height: 34px;
   border-radius: 9px;
   background: linear-gradient(135deg, #3b82f6, #8b5cf6);
   display: flex; align-items: center; justify-content: center;
   font-weight: 800; font-size: 14px; color: #fff;
+  flex-shrink: 0;
 }
 .brand-title { font-weight: 700; font-size: 15px; }
-.brand-sub { font-size: 11.5px; color: var(--muted); }
+.brand-sub { font-size: 11.5px; color: var(--muted); line-height: 1.3; }
 
-.topbar-center { display: flex; align-items: center; gap: 8px; }
-.topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.topbar-center { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.topbar-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
 .view-switch {
   display: inline-flex;
   background: var(--bg);
@@ -148,6 +160,7 @@ input:focus, select:focus { border-color: var(--primary); }
   border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
   background: rgba(59, 130, 246, 0.16);
   color: #93c5fd;
   border: 1px solid rgba(59, 130, 246, 0.35);
@@ -167,7 +180,8 @@ input:focus, select:focus { border-color: var(--primary); }
 .workspace {
   display: grid;
   grid-template-columns: 310px 1fr;
-  height: calc(100vh - 56px);
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -349,6 +363,13 @@ input:focus, select:focus { border-color: var(--primary); }
   gap: 6px;
   flex-wrap: wrap;
 }
+.toolbar-controls select {
+  max-width: 100%;
+  min-width: 0;
+}
+#selectSessionProxy {
+  max-width: 320px;
+}
 .toggle-chip {
   display: inline-flex;
   align-items: center;
@@ -416,6 +437,7 @@ input:focus, select:focus { border-color: var(--primary); }
   justify-content: center;
   touch-action: none;
   user-select: none;
+  max-width: 100%;
 }
 .canvas-wrapper:focus {
   border-color: var(--primary);
@@ -533,6 +555,8 @@ input:focus, select:focus { border-color: var(--primary); }
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
   margin-bottom: 14px;
 }
 .grid-header h2 { margin: 0 0 4px 0; font-size: 18px; }
@@ -590,6 +614,8 @@ input:focus, select:focus { border-color: var(--primary); }
 .modal-card {
   width: 100%;
   max-width: 460px;
+  max-height: 92dvh;
+  overflow-y: auto;
   background: var(--bg-elev);
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -1011,6 +1037,12 @@ textarea:focus { border-color: var(--primary); }
   color: #86efac;
   border-color: rgba(34, 197, 94, 0.35);
   cursor: pointer;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: middle;
 }
 .proxy-required-hint {
   font-size: 11.5px;
@@ -1243,20 +1275,108 @@ textarea:focus { border-color: var(--primary); }
 }
 
 @media (max-width: 900px) {
+  html, body {
+    height: auto;
+    overflow-y: auto;
+  }
+  .topbar {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .topbar-center {
+    justify-content: flex-start;
+  }
+  .pill-user {
+    max-width: 100%;
+  }
+  .topbar-actions {
+    margin-left: 0;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+  .topbar-actions .btn-sm {
+    padding: 6px 9px;
+    font-size: 12px;
+  }
   .admin-contact-grid { grid-template-columns: 1fr; }
   .workspace {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr;
+    display: flex;
+    flex-direction: column;
+    flex: none;
     height: auto;
-    min-height: calc(100vh - 56px);
+    min-height: 0;
     overflow: visible;
   }
   .sidebar {
     border-right: none;
     border-bottom: 1px solid var(--border);
     max-height: 300px;
+    padding: 10px;
+    gap: 12px;
   }
-  .hide-sm { display: none; }
-  .keypad-panel { width: 100%; max-width: 320px; }
+  .main-stage {
+    padding: 10px;
+    min-width: 0;
+  }
+  .hide-sm { display: none !important; }
+  .keypad-panel { width: 100%; max-width: 340px; }
   .admin-create-grid { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 600px) {
+  .brand-title { font-size: 14px; }
+  .brand-sub { font-size: 11px; }
+  .stage-toolbar {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .toolbar-controls { width: 100%; }
+  .toolbar-controls select { max-width: 100%; }
+  #selectSessionProxy { width: 100%; }
+  .afk-notice-bar {
+    padding: 7px 10px;
+    gap: 6px;
+  }
+  .afk-notice-text, .telemetry-pill {
+    font-size: 11.5px;
+  }
+  .text-bar-controls input {
+    min-width: 0;
+    width: 100%;
+    flex-basis: 100%;
+  }
+  .text-bar-controls .btn,
+  .text-bar-controls select {
+    flex: 1;
+  }
+  .player-area {
+    padding: 10px;
+    gap: 12px;
+  }
+  .kp-btn {
+    min-height: 42px;
+    font-size: 14px;
+  }
+  .overlay {
+    padding: 8px;
+    align-items: flex-start;
+    overflow-y: auto;
+  }
+  .modal-card {
+    padding: 14px;
+    border-radius: 12px;
+    gap: 10px;
+  }
+  .grid-2,
+  .admin-create-grid,
+  .admin-ip-form {
+    grid-template-columns: 1fr;
+  }
+  .toast-container {
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+  }
 }
