@@ -31,8 +31,15 @@
     allowCustomPerf: false,
     serverRam: null,
     contact: { facebook: '', zalo: '', telegram: '', note: '' },
+    announcement: null,
+    visitSummary: null,
     expandedAdminUsers: new Set(),
     expandedAdminProxyUsers: new Set(),
+    adminActiveTab: 'users',
+    adminUserSearch: '',
+    adminUserFilter: 'all',
+    adminUsersCache: [],
+    dismissedAnnouncementAt: localStorage.getItem('j2me_dismissed_announcement') || '',
     hideAdminName: localStorage.getItem('j2me_hide_admin_name') === '1',
     adminUsernames: new Set(),
     pollTimer: null,
@@ -41,6 +48,12 @@
   };
 
   const els = {
+    homeAnnouncementBanner: document.getElementById('homeAnnouncementBanner'),
+    authAnnouncementBanner: document.getElementById('authAnnouncementBanner'),
+    floatingVisitWidget: document.getElementById('floatingVisitWidget'),
+    floatOnlineCount: document.getElementById('floatOnlineCount'),
+    floatTodayViews: document.getElementById('floatTodayViews'),
+    floatTotalViews: document.getElementById('floatTotalViews'),
     serverRamBanner: document.getElementById('serverRamBanner'),
     lockedPerfBadge: document.getElementById('lockedPerfBadge'),
     customPerfModalFields: document.getElementById('customPerfModalFields'),
@@ -98,6 +111,21 @@
     passwordModalError: document.getElementById('passwordModalError'),
     adminModal: document.getElementById('adminModal'),
     adminStatsBar: document.getElementById('adminStatsBar'),
+    adminKpiRam: document.getElementById('adminKpiRam'),
+    adminKpiTabs: document.getElementById('adminKpiTabs'),
+    adminKpiUsers: document.getElementById('adminKpiUsers'),
+    adminKpiOnline: document.getElementById('adminKpiOnline'),
+    adminTabUserCount: document.getElementById('adminTabUserCount'),
+    adminTabIpCount: document.getElementById('adminTabIpCount'),
+    inpAdminUserSearch: document.getElementById('inpAdminUserSearch'),
+    adminUserFilterInfo: document.getElementById('adminUserFilterInfo'),
+    chkAnnouncementEnabled: document.getElementById('chkAnnouncementEnabled'),
+    selAnnouncementLevel: document.getElementById('selAnnouncementLevel'),
+    inpAnnouncementTitle: document.getElementById('inpAnnouncementTitle'),
+    txtAnnouncementMessage: document.getElementById('txtAnnouncementMessage'),
+    adminAnnouncementError: document.getElementById('adminAnnouncementError'),
+    btnAdminSaveAnnouncement: document.getElementById('btnAdminSaveAnnouncement'),
+    btnAdminClearAnnouncement: document.getElementById('btnAdminClearAnnouncement'),
     btnAdminResetVisits: document.getElementById('btnAdminResetVisits'),
     visitOnlineNow: document.getElementById('visitOnlineNow'),
     visitTodayViews: document.getElementById('visitTodayViews'),
@@ -522,15 +550,133 @@
       }
     }
     applyPerfUi();
+    renderVisitWidget(state.visitSummary);
+    renderAnnouncementUi(state.announcement);
+  }
+
+  function renderVisitWidget(summary) {
+    if (summary && typeof summary === 'object') {
+      state.visitSummary = {
+        totalViews: Number(summary.totalViews || 0),
+        todayViews: Number(summary.todayViews || 0),
+        onlineNow: Number(summary.onlineNow || 0),
+      };
+    }
+    const v = state.visitSummary;
+    if (!v || !els.floatingVisitWidget) return;
+    if (els.floatOnlineCount) els.floatOnlineCount.textContent = String(v.onlineNow);
+    if (els.floatTodayViews) els.floatTodayViews.textContent = String(v.todayViews);
+    if (els.floatTotalViews) els.floatTotalViews.textContent = String(v.totalViews);
+    const isAdmin = Boolean(state.user && state.user.role === 'admin');
+    els.floatingVisitWidget.classList.toggle('clickable', isAdmin);
+    els.floatingVisitWidget.title = isAdmin
+      ? `Đang online: ${v.onlineNow} · Hôm nay: ${v.todayViews} · Tổng: ${v.totalViews} (Bấm để xem thống kê chi tiết)`
+      : `Đang online: ${v.onlineNow} · Hôm nay: ${v.todayViews} · Tổng: ${v.totalViews}`;
+    els.floatingVisitWidget.classList.remove('hidden');
   }
 
   function renderAuthVisitStats(summary) {
+    renderVisitWidget(summary);
     if (!els.authVisitStats || !summary) return;
     const total = Number(summary.totalViews || 0);
     const today = Number(summary.todayViews || 0);
     const online = Number(summary.onlineNow || 0);
     els.authVisitStats.textContent = `👁 Tổng lượt vào web: ${total} · Hôm nay: ${today} · Đang online: ${online}`;
     els.authVisitStats.classList.remove('hidden');
+  }
+
+  function renderAnnouncementInto(container, ann, { allowDismiss = false } = {}) {
+    if (!container) return;
+    const isActive = Boolean(ann && ann.enabled && ann.message && String(ann.message).trim());
+    if (!isActive) {
+      container.innerHTML = '';
+      container.className = container.id === 'authAnnouncementBanner'
+        ? 'home-announcement auth-announcement hidden'
+        : 'home-announcement hidden';
+      return;
+    }
+
+    const level = ['info', 'warning', 'danger', 'success'].includes(ann.level) ? ann.level : 'info';
+    const iconMap = { info: '📢', warning: '⚠️', danger: '🚨', success: '🎉' };
+    const title = (ann.title && String(ann.title).trim()) || 'Thông báo từ Admin';
+    const timeTxt = ann.updatedAt ? `Cập nhật: ${formatClock(ann.updatedAt)}` : '';
+    const isAdmin = Boolean(state.user && state.user.role === 'admin');
+
+    container.className = `${container.id === 'authAnnouncementBanner' ? 'home-announcement auth-announcement' : 'home-announcement'} level-${level}`;
+    container.innerHTML = `
+      <div class="home-announcement-body">
+        <div class="home-announcement-icon">${iconMap[level]}</div>
+        <div class="home-announcement-text">
+          <div class="home-announcement-title">${escapeHtml(title)}</div>
+          <div class="home-announcement-msg">${escapeHtml(ann.message)}</div>
+          ${timeTxt ? `<div class="home-announcement-time">${escapeHtml(timeTxt)}</div>` : ''}
+        </div>
+      </div>
+      ${allowDismiss ? `
+        <div class="home-announcement-actions">
+          ${isAdmin ? '<button type="button" class="btn btn-xs btn-secondary" data-ann-edit="1">✏️ Sửa</button>' : ''}
+          <button type="button" class="icon-btn" data-ann-dismiss="1" title="Ẩn thông báo này">✕</button>
+        </div>
+      ` : ''}
+    `;
+
+    if (allowDismiss) {
+      const editBtn = container.querySelector('[data-ann-edit]');
+      if (editBtn) {
+        editBtn.addEventListener('click', () => openAdminModal('announce'));
+      }
+      const closeBtn = container.querySelector('[data-ann-dismiss]');
+      if (closeBtn) {
+        closeBtn.addEventListener('click', () => {
+          const stamp = ann.updatedAt || '1';
+          state.dismissedAnnouncementAt = stamp;
+          localStorage.setItem('j2me_dismissed_announcement', stamp);
+          container.classList.add('hidden');
+        });
+      }
+    }
+  }
+
+  function renderAnnouncementUi(announcement) {
+    if (announcement !== undefined) {
+      state.announcement = announcement || null;
+    }
+    const ann = state.announcement;
+    renderAnnouncementInto(els.authAnnouncementBanner, ann, { allowDismiss: false });
+
+    const isActive = Boolean(ann && ann.enabled && ann.message && String(ann.message).trim());
+    const dismissed = isActive && ann.updatedAt && state.dismissedAnnouncementAt === ann.updatedAt;
+    if (!isActive || dismissed) {
+      renderAnnouncementInto(els.homeAnnouncementBanner, null, { allowDismiss: false });
+    } else {
+      renderAnnouncementInto(els.homeAnnouncementBanner, ann, { allowDismiss: true });
+    }
+  }
+
+  function switchAdminTab(tabName) {
+    const valid = ['users', 'announce', 'ip', 'system'];
+    const target = valid.includes(tabName) ? tabName : 'users';
+    state.adminActiveTab = target;
+    document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.adminTab === target);
+    });
+    document.querySelectorAll('[data-admin-pane]').forEach((pane) => {
+      pane.classList.toggle('hidden', pane.dataset.adminPane !== target);
+    });
+  }
+
+  async function openAdminModal(tabName = 'users') {
+    if (!state.user || state.user.role !== 'admin') return;
+    els.adminModalError.classList.add('hidden');
+    if (els.adminAnnouncementError) els.adminAnnouncementError.classList.add('hidden');
+    switchAdminTab(tabName);
+    els.adminModal.classList.remove('hidden');
+    try {
+      await loadAdminOverview();
+    } catch (err) {
+      els.adminModalError.textContent = err.message;
+      els.adminModalError.classList.remove('hidden');
+    }
   }
 
   async function init() {
@@ -543,6 +689,7 @@
       setClientIp(auth.clientIp);
       renderAuthVisitStats(auth.visitSummary);
       renderContactUi(auth.contact || {});
+      renderAnnouncementUi(auth.announcement || null);
 
       if (!auth.authenticated || !auth.user) {
         applyUserUi(null);
@@ -607,6 +754,12 @@
   function updateHealthHeader(health) {
     if (health.clientIp) {
       setClientIp(health.clientIp);
+    }
+    if (health.visitSummary) {
+      renderVisitWidget(health.visitSummary);
+    }
+    if (health.announcement !== undefined) {
+      renderAnnouncementUi(health.announcement);
     }
     if (health.lanUrls && health.lanUrls.length > 0 && isLocalAccessHost()) {
       els.lanUrlPill.textContent = health.lanUrls[0];
@@ -2185,10 +2338,28 @@
     const data = await api('/api/admin/overview');
     const sys = data.system;
     const ram = sys.ramStatus || {};
-    const limitTxt = ram.maxTotalSessionRamMb > 0 ? `${ram.maxTotalSessionRamMb} MB` : 'Không giới hạn';
-    const fullBadge = ram.isFull ? ' · ⚠️ ĐÃ CHẠM GIỚI HẠN (KHÓA TẠO MỚI)' : '';
+    const limitTxt = ram.maxTotalSessionRamMb > 0 ? `${ram.maxTotalSessionRamMb} MB` : 'KGH';
+    const usedRam = ram.usedSessionRamMb ?? sys.totalSessionRssMb ?? 0;
+    const fullBadge = ram.isFull ? ' · ⚠️ ĐÃ ĐẦY RAM' : '';
+
+    if (els.adminKpiRam) {
+      els.adminKpiRam.textContent = `${usedRam} / ${limitTxt}${ram.usedPct ? ` (${ram.usedPct}%)` : ''}`;
+    }
+    if (els.adminKpiTabs) {
+      els.adminKpiTabs.textContent = `${sys.totalRunning} đang chạy / ${sys.totalSessions} tab`;
+    }
+    if (els.adminKpiUsers) {
+      els.adminKpiUsers.textContent = `${(data.users || []).length} TK · ${sys.totalProxies} proxy`;
+    }
+    if (els.adminTabUserCount) {
+      els.adminTabUserCount.textContent = String((data.users || []).length);
+    }
+    if (els.adminTabIpCount) {
+      els.adminTabIpCount.textContent = String((data.trackedIps || []).length);
+    }
+
     els.adminStatsBar.textContent =
-      `Tổng RAM tất cả acc đang chạy: ${ram.usedSessionRamMb ?? sys.totalSessionRssMb} / ${limitTxt} (${ram.usedPct || 0}%)${fullBadge} · Đang treo ${sys.totalRunning}/${sys.totalSessions} tab · Tổng ${sys.totalProxies} proxy · Máy trống ${sys.freeMb}/${sys.totalMb} MB`;
+      `Máy chủ: Trống ${sys.freeMb}/${sys.totalMb} MB · Node RSS ${sys.nodeRssMb} MB${fullBadge}`;
     els.chkAdminAllowRegister.checked = Boolean(data.settings.allowPublicRegister);
     els.inpAdminDefaultMaxSessions.value = data.settings.defaultMaxSessions || 4;
     if (els.inpAdminMaxAccountsPerIp) {
@@ -2197,6 +2368,14 @@
     if (els.inpAdminMaxSessionRamMb) {
       els.inpAdminMaxSessionRamMb.value = data.settings.maxTotalSessionRamMb !== undefined ? data.settings.maxTotalSessionRamMb : 2048;
     }
+
+    const ann = data.settings.announcement || { enabled: false, title: '', message: '', level: 'info' };
+    if (els.chkAnnouncementEnabled) els.chkAnnouncementEnabled.checked = Boolean(ann.enabled);
+    if (els.selAnnouncementLevel) els.selAnnouncementLevel.value = ann.level || 'info';
+    if (els.inpAnnouncementTitle) els.inpAnnouncementTitle.value = ann.title || '';
+    if (els.txtAnnouncementMessage) els.txtAnnouncementMessage.value = ann.message || '';
+    renderAnnouncementUi(ann);
+
     const c = data.settings.contact || {};
     if (els.inpContactFb) els.inpContactFb.value = c.facebook || '';
     if (els.inpContactZalo) els.inpContactZalo.value = c.zalo || '';
@@ -2220,7 +2399,8 @@
     );
     syncHideAdminNameUi();
     renderAdminVisits(data.visits || null);
-    renderAdminUsers(data.users || []);
+    state.adminUsersCache = data.users || [];
+    renderAdminUsers(state.adminUsersCache);
     renderAdminIps(data.trackedIps || [], data.settings.maxAccountsPerIp !== undefined ? data.settings.maxAccountsPerIp : 2);
   }
 
@@ -2230,6 +2410,14 @@
     if (els.visitTodayViews) els.visitTodayViews.textContent = `${v.todayViews || 0} (${v.todayUnique || 0} IP)`;
     if (els.visitTotalViews) els.visitTotalViews.textContent = String(v.totalViews || 0);
     if (els.visitTotalUnique) els.visitTotalUnique.textContent = String(v.totalUnique || 0);
+    if (els.adminKpiOnline) {
+      els.adminKpiOnline.textContent = `${v.onlineNow || 0} online · ${v.todayViews || 0} hôm nay`;
+    }
+    renderVisitWidget({
+      onlineNow: v.onlineNow || 0,
+      todayViews: v.todayViews || 0,
+      totalViews: v.totalViews || 0,
+    });
     if (els.adminVisitDailyList) {
       els.adminVisitDailyList.innerHTML = '';
       const list = Array.isArray(v.daily) ? v.daily : [];
@@ -2246,20 +2434,43 @@
     }
   }
 
+  function getFilteredAdminUsers(users) {
+    const q = String(state.adminUserSearch || '').trim().toLowerCase();
+    const filter = state.adminUserFilter || 'all';
+    return (users || []).filter((u) => {
+      if (filter === 'running' && !(u.runningCount > 0)) return false;
+      if (filter === 'disabled' && !u.disabled) return false;
+      if (q) {
+        const hay = [u.username, u.registeredIp, u.lastLoginIp].filter(Boolean).join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
   function renderAdminUsers(users) {
+    const source = Array.isArray(users) ? users : state.adminUsersCache;
+    const filtered = getFilteredAdminUsers(source);
+    if (els.adminUserFilterInfo) {
+      els.adminUserFilterInfo.textContent = `Hiển thị ${filtered.length} / ${source.length} tài khoản`;
+    }
     els.adminUserList.innerHTML = '';
-    if (users.length === 0) {
+    if (source.length === 0) {
       els.adminUserList.innerHTML = '<div class="muted small">Chưa có tài khoản nào.</div>';
       return;
     }
-    for (const u of users) {
+    if (filtered.length === 0) {
+      els.adminUserList.innerHTML = '<div class="muted small">Không có tài khoản nào khớp bộ lọc / từ khóa tìm kiếm.</div>';
+      return;
+    }
+    for (const u of filtered) {
       const row = document.createElement('div');
-      row.className = `admin-user-row ${u.disabled ? 'disabled' : ''}`;
+      row.className = `admin-user-card ${u.disabled ? 'disabled' : (u.runningCount > 0 ? 'is-running' : '')}`;
       const isMainAdmin = u.id === 'usr_admin';
       const isSelf = state.user && state.user.id === u.id;
       const displayName = (state.hideAdminName && u.role === 'admin') ? '••••••' : u.username;
       const roleBadge = u.role === 'admin' ? '<span class="proto-badge">ADMIN</span>' : '<span class="proto-badge proto-http">KHÁCH</span>';
-      const statusTxt = u.disabled ? '<span class="badge badge-stopped">Đã chặn</span>' : '';
+      const statusTxt = u.disabled ? '<span class="badge badge-stopped">🚫 Đã chặn</span>' : '';
       const perfBadge = u.role === 'admin' || u.allowCustomPerf
         ? '<span class="usage-badge" style="color:#86efac;border-color:rgba(34,197,94,0.35)">🎛 Tự chỉnh FPS/RAM</span>'
         : '<span class="usage-badge">⚡ Khóa 24/4 · 128MB</span>';
@@ -2274,46 +2485,55 @@
         : '';
 
       row.innerHTML = `
-        <div class="proxy-item-main">
-          <div class="proxy-item-top">
+        <div class="admin-user-head">
+          <div class="admin-user-ident">
             ${roleBadge}
-            <strong>${escapeHtml(displayName)}</strong>
+            <strong style="font-size:14px">${escapeHtml(displayName)}</strong>
             ${statusTxt}
+          </div>
+          <div class="admin-user-metrics">
             <span class="usage-badge">${u.runningCount}/${u.sessionCount} tab (max ${u.maxSessions})</span>
-            <span class="usage-badge">${u.proxyCount} proxy</span>
+            <span class="usage-badge">💾 ${u.totalRssMb} MB</span>
+            <span class="usage-badge">🌐 ${u.proxyCount} proxy</span>
             ${perfBadge}
           </div>
-          <div class="proxy-item-sub">
-            <span>RAM acc: ${u.totalRssMb} MB</span>
-            <span>Đăng nhập gần nhất: ${escapeHtml(lastLogin)}</span>
-            ${regIpTxt}
-            ${lastIpTxt}
+        </div>
+        <div class="admin-user-meta">
+          <span>🕒 Đăng nhập: ${escapeHtml(lastLogin)}</span>
+          ${regIpTxt}
+          ${lastIpTxt}
+        </div>
+        <div class="admin-user-footer">
+          <div class="admin-action-group">
+            <input type="number" min="1" max="200" value="${u.maxSessions}" data-usr-max="${u.id}" style="width:58px;padding:4px 6px;font-size:12px" title="Giới hạn tab/acc" />
+            <button type="button" class="btn btn-xs btn-secondary" data-usr-save="${u.id}">Lưu max</button>
+            <button type="button" class="btn btn-xs ${isExpanded ? 'btn-primary' : 'btn-secondary'}" data-usr-tabs="${u.id}">📺 Tab (${u.sessionCount})</button>
+            <button type="button" class="btn btn-xs ${isProxyExpanded ? 'btn-primary' : 'btn-secondary'}" data-usr-proxies="${u.id}">🌐 Proxy (${u.proxyCount})</button>
+            ${u.runningCount > 0 ? `<button type="button" class="btn btn-xs btn-danger" data-usr-stopall="${u.id}">■ Dừng hết</button>` : ''}
+          </div>
+          <div class="admin-action-group">
+            ${u.role !== 'admin'
+              ? `<button type="button" class="btn btn-xs ${u.allowCustomPerf ? 'btn-secondary' : 'btn-primary'}" data-usr-perf="${u.id}">${u.allowCustomPerf ? 'Khóa FPS/RAM' : 'Mở FPS/RAM'}</button>`
+              : ''}
+            <button type="button" class="btn btn-xs btn-secondary" data-usr-pass="${u.id}">🔑 Đổi MK</button>
+            ${!isMainAdmin && !isSelf
+              ? `<button type="button" class="btn btn-xs ${u.disabled ? 'btn-success' : 'btn-danger'}" data-usr-lock="${u.id}">${u.disabled ? '✅ Mở chặn' : '🚫 Chặn'}</button>
+                 <button type="button" class="btn btn-xs btn-ghost danger-text" data-usr-del="${u.id}" title="Xóa tài khoản và toàn bộ tab/proxy">🗑 Xóa</button>`
+              : ''}
           </div>
         </div>
-        <div class="admin-user-actions">
-          <input type="number" min="1" max="200" value="${u.maxSessions}" data-usr-max="${u.id}" style="width:60px;padding:4px 6px;font-size:12px" title="Giới hạn tab/acc" />
-          <button type="button" class="btn btn-xs btn-secondary" data-usr-save="${u.id}">Lưu max</button>
-          <button type="button" class="btn btn-xs btn-secondary" data-usr-tabs="${u.id}">📺 Xem tab (${u.sessionCount})</button>
-          <button type="button" class="btn btn-xs btn-secondary" data-usr-proxies="${u.id}">🌐 Xem proxy (${u.proxyCount})</button>
-          ${u.runningCount > 0 ? `<button type="button" class="btn btn-xs btn-danger" data-usr-stopall="${u.id}">■ Dừng hết tab</button>` : ''}
-          ${u.role !== 'admin'
-            ? `<button type="button" class="btn btn-xs ${u.allowCustomPerf ? 'btn-secondary' : 'btn-primary'}" data-usr-perf="${u.id}">${u.allowCustomPerf ? 'Khóa FPS/RAM' : 'Mở FPS/RAM'}</button>`
-            : ''}
-          <button type="button" class="btn btn-xs btn-secondary" data-usr-pass="${u.id}">Đặt lại MK</button>
-          ${!isMainAdmin && !isSelf
-            ? `<button type="button" class="btn btn-xs ${u.disabled ? 'btn-success' : 'btn-danger'}" data-usr-lock="${u.id}">${u.disabled ? '✅ Mở chặn' : '🚫 Chặn'}</button>
-               <button type="button" class="btn btn-xs btn-ghost danger-text" data-usr-del="${u.id}" title="Xóa tài khoản và toàn bộ tab/proxy">🗑</button>`
-            : ''}
-        </div>
-        <div class="admin-tabs-drawer ${isExpanded ? '' : 'hidden'}" data-usr-drawer="${u.id}"></div>
-        <div class="admin-tabs-drawer ${isProxyExpanded ? '' : 'hidden'}" data-usr-proxy-drawer="${u.id}"></div>
+        <div class="admin-tabs-drawer drawer-tabs ${isExpanded ? '' : 'hidden'}" data-usr-drawer="${u.id}"></div>
+        <div class="admin-tabs-drawer drawer-proxies ${isProxyExpanded ? '' : 'hidden'}" data-usr-proxy-drawer="${u.id}"></div>
       `;
 
       const drawer = row.querySelector(`[data-usr-drawer="${u.id}"]`);
       const renderDrawer = () => {
-        drawer.innerHTML = '';
+        drawer.innerHTML = `<div class="drawer-header">📺 Danh sách phiên treo của ${escapeHtml(displayName)} (${userTabs.length})</div>`;
         if (userTabs.length === 0) {
-          drawer.innerHTML = '<div class="muted small">Khách này chưa tạo tab treo nào.</div>';
+          const empty = document.createElement('div');
+          empty.className = 'muted small';
+          empty.textContent = 'Khách này chưa tạo tab treo nào.';
+          drawer.appendChild(empty);
           return;
         }
         for (const tab of userTabs) {
@@ -2362,20 +2582,25 @@
         renderDrawer();
       }
 
-      row.querySelector('[data-usr-tabs]').addEventListener('click', () => {
+      const tabsBtn = row.querySelector('[data-usr-tabs]');
+      tabsBtn.addEventListener('click', () => {
         if (state.expandedAdminUsers.has(u.id)) {
           state.expandedAdminUsers.delete(u.id);
           drawer.classList.add('hidden');
+          tabsBtn.classList.remove('btn-primary');
+          tabsBtn.classList.add('btn-secondary');
         } else {
           state.expandedAdminUsers.add(u.id);
           renderDrawer();
           drawer.classList.remove('hidden');
+          tabsBtn.classList.remove('btn-secondary');
+          tabsBtn.classList.add('btn-primary');
         }
       });
 
       const proxyDrawer = row.querySelector(`[data-usr-proxy-drawer="${u.id}"]`);
       const renderProxyDrawer = () => {
-        proxyDrawer.innerHTML = '';
+        proxyDrawer.innerHTML = `<div class="drawer-header">🌐 Kho Proxy của ${escapeHtml(displayName)} (${userProxies.length})</div>`;
 
         const addRow = document.createElement('div');
         addRow.className = 'admin-proxy-add-row';
@@ -2517,14 +2742,19 @@
         renderProxyDrawer();
       }
 
-      row.querySelector('[data-usr-proxies]').addEventListener('click', () => {
+      const proxiesBtn = row.querySelector('[data-usr-proxies]');
+      proxiesBtn.addEventListener('click', () => {
         if (state.expandedAdminProxyUsers.has(u.id)) {
           state.expandedAdminProxyUsers.delete(u.id);
           proxyDrawer.classList.add('hidden');
+          proxiesBtn.classList.remove('btn-primary');
+          proxiesBtn.classList.add('btn-secondary');
         } else {
           state.expandedAdminProxyUsers.add(u.id);
           renderProxyDrawer();
           proxyDrawer.classList.remove('hidden');
+          proxiesBtn.classList.remove('btn-secondary');
+          proxiesBtn.classList.add('btn-primary');
         }
       });
 
@@ -2741,16 +2971,97 @@
     }
   }
 
-  els.btnOpenAdminModal.addEventListener('click', async () => {
-    els.adminModalError.classList.add('hidden');
-    els.adminModal.classList.remove('hidden');
-    try {
-      await loadAdminOverview();
-    } catch (err) {
-      els.adminModalError.textContent = err.message;
-      els.adminModalError.classList.remove('hidden');
-    }
+  els.btnOpenAdminModal.addEventListener('click', () => {
+    openAdminModal(state.adminActiveTab || 'users');
   });
+
+  document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => switchAdminTab(btn.dataset.adminTab));
+  });
+
+  if (els.inpAdminUserSearch) {
+    els.inpAdminUserSearch.addEventListener('input', () => {
+      state.adminUserSearch = els.inpAdminUserSearch.value || '';
+      renderAdminUsers(state.adminUsersCache);
+    });
+  }
+
+  document.querySelectorAll('[data-user-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.adminUserFilter = btn.dataset.userFilter || 'all';
+      document.querySelectorAll('[data-user-filter]').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      renderAdminUsers(state.adminUsersCache);
+    });
+  });
+
+  if (els.floatingVisitWidget) {
+    els.floatingVisitWidget.addEventListener('click', () => {
+      if (state.user && state.user.role === 'admin') {
+        openAdminModal('system');
+      }
+    });
+  }
+
+  if (els.btnAdminSaveAnnouncement) {
+    els.btnAdminSaveAnnouncement.addEventListener('click', async () => {
+      if (els.adminAnnouncementError) els.adminAnnouncementError.classList.add('hidden');
+      const enabled = els.chkAnnouncementEnabled ? els.chkAnnouncementEnabled.checked : true;
+      const level = els.selAnnouncementLevel ? els.selAnnouncementLevel.value : 'info';
+      const title = els.inpAnnouncementTitle ? els.inpAnnouncementTitle.value.trim() : '';
+      const message = els.txtAnnouncementMessage ? els.txtAnnouncementMessage.value.trim() : '';
+      if (enabled && !message) {
+        if (els.adminAnnouncementError) {
+          els.adminAnnouncementError.textContent = 'Vui lòng nhập nội dung thông báo trước khi bật hiển thị.';
+          els.adminAnnouncementError.classList.remove('hidden');
+        }
+        return;
+      }
+      try {
+        const res = await api('/api/admin/settings', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            announcement: { enabled, level, title, message },
+          }),
+        });
+        state.dismissedAnnouncementAt = '';
+        localStorage.removeItem('j2me_dismissed_announcement');
+        renderAnnouncementUi(res.settings.announcement || null);
+        toast(enabled ? 'Đã đăng thông báo ra trang chủ' : 'Đã lưu thông báo (đang tắt)', 'success');
+      } catch (err) {
+        if (els.adminAnnouncementError) {
+          els.adminAnnouncementError.textContent = err.message;
+          els.adminAnnouncementError.classList.remove('hidden');
+        }
+      }
+    });
+  }
+
+  if (els.btnAdminClearAnnouncement) {
+    els.btnAdminClearAnnouncement.addEventListener('click', async () => {
+      if (els.adminAnnouncementError) els.adminAnnouncementError.classList.add('hidden');
+      try {
+        const res = await api('/api/admin/settings', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            announcement: { enabled: false, level: 'info', title: '', message: '' },
+          }),
+        });
+        if (els.chkAnnouncementEnabled) els.chkAnnouncementEnabled.checked = false;
+        if (els.inpAnnouncementTitle) els.inpAnnouncementTitle.value = '';
+        if (els.txtAnnouncementMessage) els.txtAnnouncementMessage.value = '';
+        if (els.selAnnouncementLevel) els.selAnnouncementLevel.value = 'info';
+        renderAnnouncementUi(res.settings.announcement || null);
+        toast('Đã tắt & xóa thông báo trang chủ', 'success');
+      } catch (err) {
+        if (els.adminAnnouncementError) {
+          els.adminAnnouncementError.textContent = err.message;
+          els.adminAnnouncementError.classList.remove('hidden');
+        }
+      }
+    });
+  }
 
   async function saveAdminSettings() {
     try {

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>J2ME Cloud Runner — Treo Game Web 24/24</title>
-  <link rel="stylesheet" href="styles.css?v=4" />
+  <link rel="stylesheet" href="styles.css?v=5" />
 </head>
 <body>
   <!-- Auth Overlay -->
@@ -12,6 +12,7 @@
     <div class="modal-card auth-card">
       <h2>🔒 J2ME Cloud Runner</h2>
       <p class="muted small" style="margin:0">Mỗi khách hàng có kho Proxy &amp; phiên treo riêng biệt (IP gốc máy chủ đã khóa).</p>
+      <div id="authAnnouncementBanner" class="home-announcement auth-announcement hidden"></div>
       <div class="auth-tabs">
         <button type="button" id="authTabLogin" class="auth-tab active">Đăng nhập</button>
         <button type="button" id="authTabRegister" class="auth-tab hidden">Đăng ký tài khoản</button>
@@ -118,6 +119,7 @@
 
     <!-- Main Stage -->
     <main class="main-stage">
+      <div id="homeAnnouncementBanner" class="home-announcement hidden"></div>
       <div id="serverRamBanner" class="ram-full-banner hidden"></div>
       <!-- Focus View -->
       <section id="focusView" class="focus-view">
@@ -587,97 +589,195 @@
 
   <!-- Admin User Management Modal -->
   <div id="adminModal" class="overlay hidden">
-    <div class="modal-card modal-xl">
+    <div class="modal-card modal-xl admin-modal-shell">
       <div class="modal-header">
-        <h3>👥 Quản lý tài khoản khách hàng &amp; RAM hệ thống (Admin)</h3>
+        <h3>👥 Bảng điều khiển Quản trị (Admin)</h3>
         <button class="icon-btn" data-close="adminModal">✕</button>
       </div>
 
-      <div id="adminStatsBar" class="admin-stats-bar">Đang tải thống kê...</div>
-
-      <div id="adminVisitBox" class="admin-visit-box">
-        <div class="admin-visit-header">
-          <span style="font-size:12.5px;font-weight:600;color:#93c5fd">📊 Thống kê lượt truy cập Web</span>
-          <button type="button" id="btnAdminResetVisits" class="btn btn-xs btn-ghost danger-text" title="Đặt lại bộ đếm lượt truy cập về 0">🗑 Reset</button>
+      <div class="admin-kpi-strip">
+        <div class="admin-kpi-card">
+          <span class="muted small">💾 RAM treo</span>
+          <strong id="adminKpiRam">--</strong>
         </div>
-        <div class="admin-visit-grid">
-          <div class="visit-stat-card"><span class="muted small">🟢 Đang online (5p)</span><strong id="visitOnlineNow">0</strong></div>
-          <div class="visit-stat-card"><span class="muted small">📅 Hôm nay</span><strong id="visitTodayViews">0</strong></div>
-          <div class="visit-stat-card"><span class="muted small">📈 Tổng lượt vào</span><strong id="visitTotalViews">0</strong></div>
-          <div class="visit-stat-card"><span class="muted small">🌐 Tổng IP riêng</span><strong id="visitTotalUnique">0</strong></div>
+        <div class="admin-kpi-card">
+          <span class="muted small">📺 Tab đang chạy</span>
+          <strong id="adminKpiTabs">0 / 0</strong>
         </div>
-        <div id="adminVisitDailyList" class="admin-visit-daily"></div>
-      </div>
-
-      <div id="adminSecurityBar" class="admin-security-bar">
-        <span id="adminSecurityText" class="muted small">🛡 Bảo mật: Chưa có IP nào đang bị khóa.</span>
-        <button type="button" id="btnAdminUnblockAll" class="btn btn-xs btn-secondary hidden">🔓 Mở khóa tất cả IP</button>
-      </div>
-
-      <div class="admin-settings-box">
-        <label class="checkbox-field" style="margin:0">
-          <input type="checkbox" id="chkAdminAllowRegister" />
-          <span>Cho phép khách tự đăng ký</span>
-        </label>
-        <label class="checkbox-field" style="margin:0" title="Ẩn tên đăng nhập Admin trên thanh trên cùng và bảng quản trị (vẫn hiện IP bình thường)">
-          <input type="checkbox" id="chkHideAdminName" />
-          <span>🙈 Ẩn tên Admin</span>
-        </label>
-        <label class="admin-inline-field">
-          <span>Max acc/khách:</span>
-          <input type="number" id="inpAdminDefaultMaxSessions" min="1" max="100" value="4" style="width:60px;padding:4px 6px" />
-        </label>
-        <label class="admin-inline-field" title="Số tài khoản khách tối đa được tự đăng ký từ 1 địa chỉ IP (0 = không giới hạn)">
-          <span>Max TK / 1 IP:</span>
-          <input type="number" id="inpAdminMaxAccountsPerIp" min="0" max="50" value="2" style="width:56px;padding:4px 6px" />
-        </label>
-        <label class="admin-inline-field" title="Tổng RAM tất cả acc đang chạy của mọi người dùng đạt mức này sẽ khóa không cho tạo/chạy thêm (0 = không giới hạn)">
-          <span>Giới hạn tổng RAM treo (MB):</span>
-          <input type="number" id="inpAdminMaxSessionRamMb" min="0" max="65536" value="2048" style="width:80px;padding:4px 6px" />
-        </label>
-        <button type="button" id="btnAdminSaveSettings" class="btn btn-xs btn-primary">Lưu cài đặt</button>
-      </div>
-
-      <div class="admin-contact-box">
-        <div style="font-size:12.5px;font-weight:600;color:#93c5fd">📞 Cài đặt Link Liên hệ cho khách (FB / Zalo / Telegram)</div>
-        <div class="admin-contact-grid">
-          <input type="text" id="inpContactFb" placeholder="Link Facebook (vd: https://fb.com/tenban)" />
-          <input type="text" id="inpContactZalo" placeholder="Link Zalo (vd: https://zalo.me/09xxxxxxxx)" />
-          <input type="text" id="inpContactTele" placeholder="Link Telegram (tùy chọn, vd: https://t.me/...)" />
-          <input type="text" id="inpContactNote" placeholder="Ghi chú hỗ trợ (vd: Thuê proxy / cấp acc liên hệ 24/7)" />
+        <div class="admin-kpi-card">
+          <span class="muted small">👥 Khách / Proxy</span>
+          <strong id="adminKpiUsers">0 TK · 0 PX</strong>
         </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <div id="adminContactError" class="error-text hidden" style="flex:1"></div>
-          <button type="button" id="btnAdminSaveContact" class="btn btn-xs btn-secondary">Lưu thông tin liên hệ</button>
+        <div class="admin-kpi-card">
+          <span class="muted small">🟢 Online / Hôm nay</span>
+          <strong id="adminKpiOnline">0 · 0 lượt</strong>
         </div>
       </div>
 
-      <form id="adminCreateUserForm" class="admin-create-form">
-        <div class="admin-create-grid">
-          <input type="text" id="newClientUsername" placeholder="Username khách (vd: khach01)" required />
-          <input type="password" id="newClientPassword" placeholder="Mật khẩu (chữ+số, ≥6 ký tự)" required />
-          <input type="number" id="newClientMaxSessions" value="4" min="1" max="200" title="Số phiên tối đa" />
-          <button type="submit" class="btn btn-primary btn-sm">+ Tạo khách</button>
-        </div>
-        <div id="adminModalError" class="error-text hidden"></div>
-      </form>
+      <div id="adminStatsBar" class="admin-stats-bar admin-stats-sub">Đang tải thống kê...</div>
 
-      <div id="adminUserList" class="proxy-list"></div>
+      <div class="admin-nav-tabs" role="tablist">
+        <button type="button" class="admin-nav-tab active" data-admin-tab="users">👥 Tài khoản <span id="adminTabUserCount" class="tab-pill">0</span></button>
+        <button type="button" class="admin-nav-tab" data-admin-tab="announce">📢 Thông báo &amp; Liên hệ</button>
+        <button type="button" class="admin-nav-tab" data-admin-tab="ip">🌐 IP &amp; Bảo mật <span id="adminTabIpCount" class="tab-pill">0</span></button>
+        <button type="button" class="admin-nav-tab" data-admin-tab="system">⚙️ Hệ thống &amp; Thống kê</button>
+      </div>
 
-      <div id="adminIpSection" class="admin-ip-box">
-        <div class="admin-ip-header">
-          <div>
-            <div style="font-size:12.5px;font-weight:600;color:#93c5fd">🌐 Quản lý IP đăng ký của khách (Mở thêm lượt ĐK / Chặn IP)</div>
-            <div class="muted small">Mỗi IP mặc định chỉ tự đăng ký được số TK quy định ở trên. Khi khách xin thêm tài khoản, tăng hạn mức cho IP đó ở đây (lưu vĩnh viễn).</div>
+      <div class="admin-tab-body">
+        <!-- TAB 1: TÀI KHOẢN KHÁCH -->
+        <section id="adminPaneUsers" data-admin-pane="users" class="admin-pane">
+          <div class="admin-section-card">
+            <div class="admin-section-title">➕ Tạo tài khoản khách mới</div>
+            <form id="adminCreateUserForm" class="admin-create-form">
+              <div class="admin-create-grid">
+                <input type="text" id="newClientUsername" placeholder="Username khách (vd: khach01)" required />
+                <input type="password" id="newClientPassword" placeholder="Mật khẩu (chữ+số, ≥6 ký tự)" required />
+                <input type="number" id="newClientMaxSessions" value="4" min="1" max="200" title="Số phiên tối đa" />
+                <button type="submit" class="btn btn-primary btn-sm">+ Tạo khách</button>
+              </div>
+              <div id="adminModalError" class="error-text hidden"></div>
+            </form>
           </div>
-        </div>
-        <form id="adminAddIpPolicyForm" class="admin-ip-form">
-          <input type="text" id="inpAdminIpAddr" placeholder="Nhập IP khách (vd: 113.160.10.20)" required />
-          <input type="number" id="inpAdminIpMax" min="0" max="50" value="3" title="Số TK tối đa cho IP này (0 = không giới hạn)" />
-          <button type="submit" class="btn btn-xs btn-primary">+ Cấp hạn mức IP</button>
-        </form>
-        <div id="adminIpError" class="error-text hidden"></div>
-        <div id="adminIpList" class="proxy-list"></div>
+
+          <div class="admin-user-toolbar">
+            <input type="text" id="inpAdminUserSearch" placeholder="🔍 Tìm theo username hoặc IP..." />
+            <div class="admin-filter-group">
+              <button type="button" class="btn btn-xs btn-secondary active" data-user-filter="all">Tất cả</button>
+              <button type="button" class="btn btn-xs btn-secondary" data-user-filter="running">🟢 Đang treo</button>
+              <button type="button" class="btn btn-xs btn-secondary" data-user-filter="disabled">🚫 Đã chặn</button>
+            </div>
+            <span id="adminUserFilterInfo" class="muted small"></span>
+          </div>
+
+          <div id="adminUserList" class="admin-user-list"></div>
+        </section>
+
+        <!-- TAB 2: THÔNG BÁO TRANG CHỦ & LIÊN HỆ -->
+        <section id="adminPaneAnnounce" data-admin-pane="announce" class="admin-pane hidden">
+          <div class="admin-section-card">
+            <div class="admin-section-head">
+              <div>
+                <div class="admin-section-title">📢 Thông báo trang chủ (Banner cho khách)</div>
+                <div class="muted small">Hiển thị nổi bật ngay đầu trang chủ và màn hình đăng nhập khi bạn cần báo bảo trì, cập nhật hoặc tin mới.</div>
+              </div>
+              <label class="checkbox-field" style="margin:0">
+                <input type="checkbox" id="chkAnnouncementEnabled" />
+                <span>Bật hiển thị ngoài web</span>
+              </label>
+            </div>
+
+            <div class="grid-2">
+              <label class="field">
+                <span>Kiểu thông báo</span>
+                <select id="selAnnouncementLevel">
+                  <option value="info">📢 Tin tức / Thông báo (Xanh dương)</option>
+                  <option value="warning">⚠️ Lưu ý / Bảo trì (Vàng cam)</option>
+                  <option value="danger">🚨 Khẩn cấp (Đỏ)</option>
+                  <option value="success">🎉 Khuyến mãi / Tin vui (Xanh lá)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Tiêu đề ngắn (tùy chọn)</span>
+                <input type="text" id="inpAnnouncementTitle" maxlength="100" placeholder="VD: Thông báo bảo trì / cập nhật..." />
+              </label>
+            </div>
+
+            <label class="field">
+              <span>Nội dung thông báo</span>
+              <textarea id="txtAnnouncementMessage" rows="3" maxlength="1000" placeholder="Nhập nội dung muốn báo cho khách hàng (hỗ trợ xuống dòng)..."></textarea>
+            </label>
+
+            <div id="adminAnnouncementError" class="error-text hidden"></div>
+            <div class="admin-section-actions">
+              <button type="button" id="btnAdminSaveAnnouncement" class="btn btn-sm btn-primary">💾 Lưu &amp; Đăng thông báo</button>
+              <button type="button" id="btnAdminClearAnnouncement" class="btn btn-sm btn-ghost danger-text">🔕 Tắt &amp; Xóa thông báo</button>
+            </div>
+          </div>
+
+          <div class="admin-section-card admin-contact-box">
+            <div class="admin-section-title">📞 Cài đặt Link Liên hệ cho khách (FB / Zalo / Telegram)</div>
+            <div class="admin-contact-grid">
+              <input type="text" id="inpContactFb" placeholder="Link Facebook (vd: https://fb.com/tenban)" />
+              <input type="text" id="inpContactZalo" placeholder="Link Zalo (vd: https://zalo.me/09xxxxxxxx)" />
+              <input type="text" id="inpContactTele" placeholder="Link Telegram (tùy chọn, vd: https://t.me/...)" />
+              <input type="text" id="inpContactNote" placeholder="Ghi chú hỗ trợ (vd: Thuê proxy / cấp acc liên hệ 24/24)" />
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <div id="adminContactError" class="error-text hidden" style="flex:1"></div>
+              <button type="button" id="btnAdminSaveContact" class="btn btn-sm btn-secondary">💾 Lưu thông tin liên hệ</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: IP & BẢO MẬT -->
+        <section id="adminPaneIp" data-admin-pane="ip" class="admin-pane hidden">
+          <div id="adminSecurityBar" class="admin-security-bar">
+            <span id="adminSecurityText" class="muted small">🛡 Bảo mật: Chưa có IP nào đang bị khóa.</span>
+            <button type="button" id="btnAdminUnblockAll" class="btn btn-xs btn-secondary hidden">🔓 Mở khóa tất cả IP</button>
+          </div>
+
+          <div id="adminIpSection" class="admin-ip-box">
+            <div class="admin-ip-header">
+              <div>
+                <div class="admin-section-title">🌐 Quản lý IP đăng ký của khách (Mở thêm lượt ĐK / Chặn IP)</div>
+                <div class="muted small">Mỗi IP mặc định chỉ tự đăng ký được số TK quy định ở mục Hệ thống. Khi khách xin thêm tài khoản, tăng hạn mức cho IP đó ở đây (lưu vĩnh viễn).</div>
+              </div>
+            </div>
+            <form id="adminAddIpPolicyForm" class="admin-ip-form">
+              <input type="text" id="inpAdminIpAddr" placeholder="Nhập IP khách (vd: 113.160.10.20)" required />
+              <input type="number" id="inpAdminIpMax" min="0" max="50" value="3" title="Số TK tối đa cho IP này (0 = không giới hạn)" />
+              <button type="submit" class="btn btn-xs btn-primary">+ Cấp hạn mức IP</button>
+            </form>
+            <div id="adminIpError" class="error-text hidden"></div>
+            <div id="adminIpList" class="admin-ip-list"></div>
+          </div>
+        </section>
+
+        <!-- TAB 4: HỆ THỐNG & THỐNG KÊ -->
+        <section id="adminPaneSystem" data-admin-pane="system" class="admin-pane hidden">
+          <div id="adminVisitBox" class="admin-visit-box">
+            <div class="admin-visit-header">
+              <span class="admin-section-title">📊 Thống kê lượt truy cập Web (Giờ Việt Nam)</span>
+              <button type="button" id="btnAdminResetVisits" class="btn btn-xs btn-ghost danger-text" title="Đặt lại bộ đếm lượt truy cập về 0">🗑 Reset</button>
+            </div>
+            <div class="admin-visit-grid">
+              <div class="visit-stat-card"><span class="muted small">🟢 Đang online (5p)</span><strong id="visitOnlineNow">0</strong></div>
+              <div class="visit-stat-card"><span class="muted small">📅 Hôm nay</span><strong id="visitTodayViews">0</strong></div>
+              <div class="visit-stat-card"><span class="muted small">📈 Tổng lượt vào</span><strong id="visitTotalViews">0</strong></div>
+              <div class="visit-stat-card"><span class="muted small">🌐 Tổng IP riêng</span><strong id="visitTotalUnique">0</strong></div>
+            </div>
+            <div id="adminVisitDailyList" class="admin-visit-daily"></div>
+          </div>
+
+          <div class="admin-section-card">
+            <div class="admin-section-title">⚙️ Cài đặt hệ thống &amp; Giới hạn tài nguyên</div>
+            <div class="admin-settings-grid">
+              <label class="checkbox-field" style="margin:0">
+                <input type="checkbox" id="chkAdminAllowRegister" />
+                <span>Cho phép khách tự đăng ký</span>
+              </label>
+              <label class="checkbox-field" style="margin:0" title="Ẩn tên đăng nhập Admin trên thanh trên cùng và bảng quản trị (vẫn hiện IP bình thường)">
+                <input type="checkbox" id="chkHideAdminName" />
+                <span>🙈 Ẩn tên Admin (vẫn giữ IP)</span>
+              </label>
+              <label class="field">
+                <span>Số acc mặc định mỗi khách mới</span>
+                <input type="number" id="inpAdminDefaultMaxSessions" min="1" max="100" value="4" />
+              </label>
+              <label class="field" title="Số tài khoản khách tối đa được tự đăng ký từ 1 địa chỉ IP (0 = không giới hạn)">
+                <span>Số TK tự đăng ký tối đa / 1 IP (0 = không giới hạn)</span>
+                <input type="number" id="inpAdminMaxAccountsPerIp" min="0" max="50" value="2" />
+              </label>
+              <label class="field">
+                <span>Giới hạn tổng RAM treo toàn máy chủ (MB, 0 = KGH)</span>
+                <input type="number" id="inpAdminMaxSessionRamMb" min="0" max="65536" value="2048" />
+              </label>
+            </div>
+            <div class="admin-section-actions">
+              <button type="button" id="btnAdminSaveSettings" class="btn btn-sm btn-primary">💾 Lưu cài đặt hệ thống</button>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   </div>
@@ -696,7 +796,16 @@
     </div>
   </div>
 
+  <div id="floatingVisitWidget" class="floating-visit-widget hidden" title="Lượt truy cập trực tuyến">
+    <span class="online-dot"></span>
+    <span><strong id="floatOnlineCount">0</strong> online</span>
+    <span class="float-sep">·</span>
+    <span class="float-extra">Hôm nay: <strong id="floatTodayViews">0</strong></span>
+    <span class="float-sep float-extra">·</span>
+    <span class="float-extra">Tổng: <strong id="floatTotalViews">0</strong></span>
+  </div>
+
   <div id="toastContainer" class="toast-container"></div>
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

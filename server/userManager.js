@@ -66,6 +66,13 @@ class UserManager {
         telegram: '',
         note: '',
       },
+      announcement: {
+        enabled: false,
+        title: '',
+        message: '',
+        level: 'info',
+        updatedAt: null,
+      },
     };
     try {
       if (fs.existsSync(this.settingsFile)) {
@@ -103,6 +110,7 @@ class UserManager {
               telegram: safeUrl(rawContact.telegram),
               note: String(rawContact.note || '').trim().slice(0, 240),
             },
+            announcement: normalizeAnnouncement(parsed.announcement, defaults.announcement),
           };
           if (
             parsed.maxTotalSessionRamMb === undefined ||
@@ -110,6 +118,7 @@ class UserManager {
             !parsed.ipAccountLimits ||
             !Array.isArray(parsed.bannedIps) ||
             !parsed.contact ||
+            !parsed.announcement ||
             'minFreeRamMb' in parsed ||
             'maxRamUsagePercent' in parsed
           ) {
@@ -203,6 +212,7 @@ class UserManager {
       ipAccountLimits: { ...(this.settings.ipAccountLimits || {}) },
       bannedIps: [...(this.settings.bannedIps || [])],
       contact: { ...(this.settings.contact || { facebook: '', zalo: '', telegram: '', note: '' }) },
+      announcement: { ...(this.settings.announcement || { enabled: false, title: '', message: '', level: 'info', updatedAt: null }) },
     };
   }
 
@@ -216,6 +226,20 @@ class UserManager {
         note: patch.contact.note !== undefined ? String(patch.contact.note || '').trim().slice(0, 240) : prev.note,
       };
       this.settings.contact = nextContact;
+    }
+    if (patch.announcement !== undefined && patch.announcement && typeof patch.announcement === 'object') {
+      const prev = this.settings.announcement || { enabled: false, title: '', message: '', level: 'info', updatedAt: null };
+      const nextAnn = normalizeAnnouncement(
+        {
+          enabled: patch.announcement.enabled !== undefined ? patch.announcement.enabled : prev.enabled,
+          title: patch.announcement.title !== undefined ? patch.announcement.title : prev.title,
+          message: patch.announcement.message !== undefined ? patch.announcement.message : prev.message,
+          level: patch.announcement.level !== undefined ? patch.announcement.level : prev.level,
+          updatedAt: new Date().toISOString(),
+        },
+        prev
+      );
+      this.settings.announcement = nextAnn;
     }
     if (patch.allowPublicRegister !== undefined) {
       this.settings.allowPublicRegister = Boolean(patch.allowPublicRegister);
@@ -619,6 +643,20 @@ function normalizeIp(raw) {
 
 function canonicalUsername(name) {
   return String(name || '').trim().toLowerCase().replace(/[._-]+/g, '');
+}
+
+const ANNOUNCEMENT_LEVELS = new Set(['info', 'warning', 'danger', 'success']);
+
+function normalizeAnnouncement(raw, prev = null) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const level = ANNOUNCEMENT_LEVELS.has(src.level) ? src.level : 'info';
+  return {
+    enabled: Boolean(src.enabled),
+    title: String(src.title || '').trim().slice(0, 100),
+    message: String(src.message || '').trim().slice(0, 1000),
+    level,
+    updatedAt: src.updatedAt || (prev && prev.updatedAt) || null,
+  };
 }
 
 function clampInt(val, min, max, fallback) {

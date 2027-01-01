@@ -190,6 +190,7 @@ app.get('/api/auth/status', (req, res) => {
     allowPublicRegister: settings.allowPublicRegister,
     requireProxy: !ALLOW_DIRECT_IP,
     contact: settings.contact,
+    announcement: settings.announcement,
   });
 });
 
@@ -348,6 +349,7 @@ app.get('/api/health', (req, res) => {
   const runningCount = userSessions.filter((s) => s.status === 'running' || s.status === 'starting').length;
   const ramStatus = sessionManager.getServerRamStatus();
   const isAdmin = req.user.role === 'admin';
+  const currentSettings = userManager.getSettings();
 
   const payload = {
     ok: true,
@@ -364,6 +366,8 @@ app.get('/api/health', (req, res) => {
     requireProxy: !ALLOW_DIRECT_IP,
     autoResume: process.env.AUTO_RESUME_SESSIONS !== 'false',
     port: PORT,
+    visitSummary: visitTracker.getPublicSummary(),
+    announcement: currentSettings.announcement,
     serverRam: isAdmin
       ? {
           usedSessionRamMb: ramStatus.usedSessionRamMb,
@@ -478,6 +482,7 @@ app.patch('/api/admin/settings', requireAdmin, (req, res) => {
       maxTotalSessionRamMb: body.maxTotalSessionRamMb,
       maxAccountsPerIp: body.maxAccountsPerIp,
       contact: body.contact,
+      announcement: body.announcement,
     });
     return res.json({ settings });
   } catch (err) {

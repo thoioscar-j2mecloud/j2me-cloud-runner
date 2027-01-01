@@ -1,7 +1,28 @@
 # Changelog
 
 All notable changes to **J2ME Cloud Runner** are documented in this file.
-Published releases below cover `v0.1.0` through `v0.1.5` (6 release(s)).
+Published releases below cover `v0.1.0` through `v0.2.0` (7 release(s)).
+
+## [v0.2.0] - 2027-01-01 — Multi-User Isolation, Per-Session Proxy Routing & Cloud Launchers
+
+- **Refine server/index (renderVisitWidget, renderAnnouncementInto)**
+  - JS functions: renderVisitWidget, renderAnnouncementInto, renderAnnouncementUi, switchAdminTab, openAdminModal (+2 more)
+  - UI elements: #authAnnouncementBanner, #homeAnnouncementBanner, #adminKpiRam, #adminKpiTabs, #adminKpiUsers (+55 more)
+  - CSS rules: .admin-stats-sub, .admin-kpi-strip, .admin-kpi-card, .admin-nav-tabs (+32 more)
+  - Diff stats: +950 / -133 lines across 5 file(s)
+- **Update Java bridge MethodAdapter, preserveMinimumMaxs handling**
+  - Java bridge symbols: MethodAdapter, preserveMinimumMaxs, visitAnnotationDefault, visitAnnotation, visitParameterAnnotation (+21 more)
+  - Diff stats: +171 / -0 lines across 1 file(s)
+- **Update API endpoints (POST /api/admin/visits/reset)**
+  - API routes: POST /api/admin/visits/reset
+  - JS functions: renderAuthVisitStats, renderAdminVisits, getVnDateString, hashIp, VisitTracker
+  - UI elements: #authVisitStats, #adminVisitBox, #btnAdminResetVisits, #visitOnlineNow, #visitTodayViews (+3 more)
+  - CSS rules: .admin-visit-box, .admin-visit-header, .admin-visit-grid, .visit-stat-card (+2 more)
+  - Diff stats: +366 / -3 lines across 5 file(s)
+- **Multi-user auth, per-session proxy routing & Windows Cloud scripts**
+  - JS functions: cleanJarDisplayName, SessionManager, formatShortDuration, clampInt
+  - UI elements: #authTabLogin, #authTabRegister, #authUsername, #registerForm, #regUsername (+79 more)
+  - Diff stats: +2561 / -933 lines across 19 file(s)
 
 ## [v0.1.5] - 2027-01-01 — Refine CHAY_WIN365.bat, DUNG_WIN365.bat and related modules
 
