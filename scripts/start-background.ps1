@@ -13,6 +13,23 @@ $ErrLog = Join-Path $DataDir "server.err.log"
 
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 
+function Get-LocalLanUrls([int]$ListenPort) {
+    $urls = @()
+    try {
+        $ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Where-Object {
+                $_.IPAddress -ne '127.0.0.1' -and
+                $_.IPAddress -notlike '169.254.*' -and
+                $_.PrefixOrigin -ne 'WellKnown'
+            } |
+            Select-Object -ExpandProperty IPAddress -Unique
+        foreach ($ip in $ips) {
+            $urls += "http://${ip}:${ListenPort}"
+        }
+    } catch {}
+    return $urls
+}
+
 if (Test-Path $PidFile) {
     $existingRaw = (Get-Content $PidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
     if ($existingRaw -match '^\d+$') {
@@ -20,13 +37,10 @@ if (Test-Path $PidFile) {
         $existingProc = Get-Process -Id $existingPid -ErrorAction SilentlyContinue
         if ($existingProc -and $existingProc.ProcessName -like "node*") {
             Write-Host "[J2ME Cloud Runner] Server is already running in background (PID: $existingPid)"
-            try {
-                $health = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 3
-                Write-Host "[J2ME Cloud Runner] Local URL: http://localhost:$Port"
-                foreach ($u in $health.lanUrls) {
-                    Write-Host "[J2ME Cloud Runner] LAN URL:   $u"
-                }
-            } catch {}
+            Write-Host "[J2ME Cloud Runner] Local URL: http://localhost:$Port"
+            foreach ($u in (Get-LocalLanUrls $Port)) {
+                Write-Host "[J2ME Cloud Runner] LAN URL:   $u"
+            }
             exit 0
         }
     }
@@ -35,7 +49,9 @@ if (Test-Path $PidFile) {
 
 $env:HOST = "0.0.0.0"
 $env:PORT = "$Port"
+$env:AUTO_RESUME_SESSIONS = "true"
 if (-not [string]::IsNullOrEmpty($Password)) {
+    $env:ADMIN_PASSWORD = $Password
     $env:WEB_PASSWORD = $Password
 }
 
@@ -50,28 +66,38 @@ $proc = Start-Process -FilePath $nodeCmd.Source `
 
 Set-Content -Path $PidFile -Value $proc.Id -Encoding ASCII
 
-$health = $null
+$ready = $false
 for ($i = 0; $i -lt 30; $i++) {
     if ($proc.HasExited) {
-        Write-Error "Server exited unexpectedly (code=$($proc.ExitCode)). Check $ErrLog"
+        Write-Host "[J2ME Cloud Runner] Server exited unexpectedly (code=$($proc.ExitCode))." -ForegroundColor Red
+        if (Test-Path $ErrLog) {
+            Write-Host "--- Last lines of server.err.log ---" -ForegroundColor Yellow
+            Get-Content $ErrLog -Tail 10
+        }
         exit 1
     }
     try {
-        $health = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 2
-        if ($health.ok) { break }
+        $status = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/auth/status" -TimeoutSec 2
+        if ($status -and ($status.authRequired -eq $true -or $null -ne $status.authenticated)) {
+            $ready = $true
+            break
+        }
     } catch {
         Start-Sleep -Milliseconds 500
     }
 }
 
-if (-not $health -or -not $health.ok) {
-    Write-Error "Server started (PID $($proc.Id)) but /api/health did not respond in time. Check $OutLog / $ErrLog"
+if (-not $ready) {
+    Write-Error "Server started (PID $($proc.Id)) but /api/auth/status did not respond in time. Check $OutLog / $ErrLog"
     exit 1
 }
 
-Write-Host "[J2ME Cloud Runner] Running in background (PID: $($proc.Id))"
+Write-Host "[J2ME Cloud Runner] Running in background (PID: $($proc.Id))" -ForegroundColor Green
 Write-Host "[J2ME Cloud Runner] Local URL: http://localhost:$Port"
-foreach ($u in $health.lanUrls) {
+foreach ($u in (Get-LocalLanUrls $Port)) {
     Write-Host "[J2ME Cloud Runner] LAN URL:   $u"
+}
+if (-not (Test-Path (Join-Path $DataDir "users.json"))) {
+    Write-Host "[J2ME Cloud Runner] Default login (first run): admin / admin123" -ForegroundColor Yellow
 }
 Write-Host "[J2ME Cloud Runner] Logs:      $OutLog"
